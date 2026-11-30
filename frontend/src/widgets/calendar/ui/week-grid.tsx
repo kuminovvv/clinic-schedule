@@ -201,7 +201,8 @@ export function WeekGrid({
     }, [])
 
     const days = getWeekDays(date)
-    const timezone =
+    // The browser timezone can differ from the server; show it only after hydration.
+    const timezone = currentTime === null ? "" :
         new Intl.DateTimeFormat("ru-RU", {timeZoneName: "short"})
             .formatToParts(date)
             .find((part) => part.type === "timeZoneName")?.value ?? ""
