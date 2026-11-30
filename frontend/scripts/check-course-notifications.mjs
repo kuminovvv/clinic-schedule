@@ -8,6 +8,7 @@ import {setTimeout as delay} from "node:timers/promises"
 import {chromium} from "playwright"
 import {courseDate, startCourseFixture} from "./course-notification-fixture.mjs"
 import {verifyCalendarCourseLink} from "./check-calendar-course-link.mjs"
+import {verifyScheduleFeedback} from "./check-schedule-feedback.mjs"
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 const docker = (...args) => execFileSync("docker", args, {encoding: "utf8"}).trim()
@@ -67,7 +68,6 @@ const verify = async (browser, base, mode) => {
   try {
     await page.goto(base + "/schedule/patients?date=" + courseDate)
     await page.getByRole("button", {name: "Составить курс процедур"}).click()
-    const toast = page.locator('[data-slot="toast"][data-type="constraint"]')
     const success = page.locator('[data-slot="toast"][data-type="success"]')
     if (mode === "success") {
       await success.waitFor()
@@ -76,26 +76,31 @@ const verify = async (browser, base, mode) => {
       await page.waitForURL(url => url.pathname === "/")
       assert.deepEqual(requests, ["preview", "save"])
     } else {
-      await toast.waitFor()
-      const message = await toast.innerText()
+      const panel = page.getByRole("dialog")
+      await panel.waitFor()
+      const message = await panel.innerText()
       assert.deepEqual(requests, ["preview"])
       if (mode === "exhausted") {
         assert.match(message, /Не найден полный график/)
         assert.match(message, /Невозможность не доказана/)
-        assert.equal(await toast.getByText("Продолжить", {exact: true}).count(), 0)
+        assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
       } else if (mode === "infeasible") {
         assert.match(message, /Полный график невозможен/)
         assert.match(message, /Кабинет вмещает только один сеанс/)
       } else {
         assert.match(message, /Проверьте ограничения курса/)
         if (mode === "confirmation") {
-          await toast.locator("button").filter({hasText: "Продолжить"}).click()
+          await panel.getByRole("button", {name: "Продолжить", exact: true}).click()
           await success.waitFor()
           await page.waitForURL(url => url.pathname === "/")
           assert.deepEqual(requests, ["preview", "save"])
         } else {
+          await panel.getByRole("button", {name: "Вернуться к назначениям"}).click()
+          await panel.waitFor({state: "hidden"})
           await page.getByRole("spinbutton", {name: "Количество сеансов: Массаж"}).fill("3")
-          await toast.waitFor({state: "hidden"})
+          await page.getByRole("button", {name: /Результат расчёта/}).click()
+          await panel.getByText("Результат расчёта устарел", {exact: true}).waitFor()
+          assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
           assert.deepEqual(requests, ["preview"])
         }
       }
@@ -193,6 +198,7 @@ try {
     ...(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {})})
   try {
     await verifyCalendarCourseLink(browser, base)
+    await verifyScheduleFeedback(browser, base)
     for (const mode of ["success", "exhausted", "infeasible", "confirmation", "stale"]) {
       await verify(browser, base, mode)
     }

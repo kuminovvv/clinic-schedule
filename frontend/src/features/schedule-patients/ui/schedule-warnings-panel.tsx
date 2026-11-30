@@ -1,47 +1,58 @@
-"use client"
-
-import {useEffect, useState} from "react"
 import {Button} from "@/shared/ui/shadcn/button"
+import {Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle} from "@/shared/ui/shadcn/sheet"
 import {Cancel01StrokeRoundedIcon} from "@/shared/lib/icons"
+import type {GenerationFeedback} from "../model/generation-feedback"
+import {ScheduleResultDetails} from "./schedule-result-details"
+import {ScheduleIssueGroups} from "./schedule-issue-groups"
 
-export const ScheduleWarningsPanel = ({courseVersion, validationWarnings}: {courseVersion: string; validationWarnings: string[]}) => {
-  const [generationNotice, setGenerationNotice] = useState<{courseVersion: string; warnings: string[]}>({courseVersion, warnings: []})
-  const [open, setOpen] = useState(false)
-  const stale = generationNotice.warnings.length > 0 && generationNotice.courseVersion !== courseVersion
-  const generationWarnings = generationNotice.courseVersion === courseVersion ? generationNotice.warnings : []
-  const warnings = [...validationWarnings, ...generationWarnings]
+type ScheduleWarningsPanelProps = {
+  report?: GenerationFeedback
+  stale: boolean
+  blocked: boolean
+  open: boolean
+  busy: boolean
+  validationWarnings: string[]
+  onOpenChangeAction: (open: boolean) => void
+  onConfirmAction: () => void
+}
 
-  useEffect(() => {
-    const handleWarnings = (event: Event) => {
-      const detail = (event as CustomEvent<{warnings?: unknown; courseVersion?: string}>).detail
-      const next = detail?.warnings
-      const normalized = Array.isArray(next) ? next.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : []
-      setGenerationNotice({courseVersion: detail?.courseVersion ?? courseVersion, warnings: normalized})
-      if (normalized.length) setOpen(true)
-    }
-    window.addEventListener("clinic:schedule-warnings", handleWarnings)
-    return () => window.removeEventListener("clinic:schedule-warnings", handleWarnings)
-  }, [courseVersion])
-
-  if (!warnings.length && !open) return null
-
+export const ScheduleWarningsPanel = (props: ScheduleWarningsPanelProps) => {
+  const {report, stale, blocked, open, busy, validationWarnings, onOpenChangeAction, onConfirmAction} = props
+  const currentReport = stale ? undefined : report
+  const warnings = [...new Set([...validationWarnings, ...(currentReport?.warnings ?? [])])]
+  const canConfirm = currentReport?.kind === "confirmation" && !validationWarnings.length && !blocked
+  const title = currentReport?.title ?? (stale ? "Результат расчёта устарел" : "Проверьте назначения пациентов")
+  const description = currentReport?.description ?? (stale
+    ? "Назначения или каталог изменились. Запустите расчёт ещё раз, чтобы получить актуальный результат."
+    : "Исправьте перечисленные пункты перед расчётом.")
+  if (!report && !warnings.length && !open) return null
   return <>
-    {warnings.length > 0 && <Button type="button" variant="outline" className="border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100" onClick={() => setOpen(true)}>
-      Проверить предупреждения <span className="ml-1 rounded-full bg-amber-200 px-2 py-0.5 text-xs tabular-nums">{warnings.length}</span>
-    </Button>}
-    {open && <div className="fixed inset-0 z-50" role="presentation">
-      <button aria-label="Закрыть предупреждения" className="absolute inset-0 cursor-default bg-slate-950/20" onClick={() => setOpen(false)} type="button" />
-      <aside aria-label="Предупреждения расписания" className="absolute inset-y-0 right-0 flex w-full max-w-md flex-col bg-white p-5 text-slate-900 shadow-2xl sm:p-6">
-        <div className="flex items-start justify-between gap-4">
-          <div><p className="text-xs font-semibold uppercase tracking-wider text-amber-700">Проверка курса</p><h2 className="mt-1 text-lg font-semibold">Предупреждения <span className="text-slate-500">{warnings.length}</span></h2><p className="mt-1 text-sm text-slate-500">Исправьте пункты и повторите проверку курса.</p></div>
-          <Button aria-label="Закрыть панель предупреждений" className="size-8 rounded-lg" onClick={() => setOpen(false)} size="icon" type="button" variant="ghost"><Cancel01StrokeRoundedIcon className="size-4"/></Button>
+    <Button type="button" variant="outline" className="min-w-0 shrink-0 text-foreground" onClick={() => onOpenChangeAction(true)}>
+      {report ? "Результат расчёта" : "Проверить назначения"}
+      {!stale && currentReport?.result?.unscheduledCount ? <span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{currentReport.result.unscheduledCount}</span>
+        : warnings.length > 0 && <span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{warnings.length}</span>}
+    </Button>
+    <Sheet open={open} onOpenChange={onOpenChangeAction}>
+      <SheetContent showCloseButton={false} className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+        <SheetHeader className="border-b pr-14">
+          <p className="text-xs font-medium text-muted-foreground">Проверка расписания</p>
+          <SheetTitle className="text-lg">{title}</SheetTitle>
+          <SheetDescription>{description}</SheetDescription>
+          <Button aria-label="Закрыть панель" className="absolute top-3 right-3" onClick={() => onOpenChangeAction(false)} size="icon-sm" type="button" variant="ghost"><Cancel01StrokeRoundedIcon aria-hidden="true"/></Button>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          {blocked && <p className="rounded-lg border p-3 text-sm text-foreground">Назначения изменились в другом окне. Обновите страницу перед повторным расчётом.</p>}
+          {currentReport?.result && <ScheduleResultDetails result={currentReport.result}/>}
+          {currentReport?.kind === "incomplete" && <p className="rounded-lg border bg-muted/40 p-3 text-sm text-foreground">Расписание не сохранено. Ранее сохранённый календарь не изменён.</p>}
+          {currentReport?.kind === "confirmation" && <p className="rounded-lg border bg-muted/40 p-3 text-sm text-foreground">До подтверждения расписание не сохраняется.</p>}
+          {warnings.length > 0 && <ScheduleIssueGroups warnings={warnings}/>}
+          {warnings.length > 0 && <p className="text-xs text-muted-foreground">Изменения медицинских назначений и ограничений согласуйте с ответственным специалистом.</p>}
         </div>
-        <div className="mt-5 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-          {stale && <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">Курс изменился. Запустите проверку ещё раз, чтобы обновить предупреждения.</p>}
-          {!warnings.length && !stale && <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">Текущих предупреждений нет.</p>}
-          {warnings.map((warning, index) => <div className="rounded-xl bg-amber-50 p-3 text-sm leading-relaxed text-amber-950" key={`${warning}-${index}`}>{warning}</div>)}
-        </div>
-      </aside>
-    </div>}
+        <SheetFooter className="border-t">
+          {canConfirm && <Button disabled={busy} onClick={onConfirmAction} type="button">{busy ? "Сохраняем…" : "Продолжить"}</Button>}
+          <Button variant="outline" onClick={() => onOpenChangeAction(false)} type="button">{canConfirm ? "Вернуться к назначениям" : "Закрыть"}</Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
   </>
 }

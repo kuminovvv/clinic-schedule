@@ -1,33 +1,10 @@
-"use client"
-
 import {useEffect, useRef} from "react"
 import {useRouter} from "next/navigation"
 import type {Procedure} from "@/entities/procedure"
-import {BackendRequestError, sendBackendRequest} from "@/shared/api/backend-client"
-import {formatUnscheduledDetails, type UnscheduledDetail} from "@/shared/api/schedule-feedback"
+import {BackendRequestError} from "@/shared/api/backend-client"
 import {notify} from "@/shared/lib/notifications"
 import type {PatientPlan} from "../model/types"
-
-type SchedulePreview = {
-  searchStatus?: "complete" | "infeasible" | "search_exhausted"
-  infeasibilityProof?: string
-  scheduledCount: number
-  unscheduledCount: number
-  unscheduledDetails?: UnscheduledDetail[]
-  warnings: string[]
-  optionalRequestedCount?: number
-  optionalScheduledCount?: number
-  optionalSkippedCount?: number
-}
-
-const notifyGenerationResult = (result: SchedulePreview | null | undefined) => {
-  if (!result || result.unscheduledCount > 0) return
-  const mandatory = `Обязательные сеансы: размещено ${result.scheduledCount} из ${result.scheduledCount}.`
-  const optional = result.optionalRequestedCount
-    ? `\nДополнительные сеансы: размещено ${result.optionalScheduledCount ?? 0}, пропущено ${result.optionalSkippedCount ?? 0}.`
-    : ""
-  notify.success("Расписание успешно составлено", mandatory + optional)
-}
+import {notifyGenerationResult, requestSchedule, useGenerationFeedback} from "./use-generation-feedback"
 
 type UseScheduleGenerationProps = {
   plans: PatientPlan[]
@@ -51,11 +28,6 @@ type UseScheduleGenerationProps = {
   savePlanDraft: (plans: PatientPlan[], patientNumber: number | null) => Promise<void>
 }
 
-const publishScheduleWarnings = (warnings: string[], courseVersion: string) => {
-  if (typeof window === "undefined") return
-  window.dispatchEvent(new CustomEvent("clinic:schedule-warnings", {detail: {warnings, courseVersion}}))
-}
-
 export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
   const router = useRouter()
   const {
@@ -64,28 +36,48 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     planConflictRef, setPlanConflict, flushProcedureSaves, procedureSaveFailed,
     planSaveQueue, planSaveTimerRef, lastSavedPlan, savePlanDraft,
   } = props
-  const confirmationId = `course-confirm:${dateKey}`
-  const courseVersion = JSON.stringify({dateKey, plans, procedureDrafts})
-  const currentCourseKey = JSON.stringify({plans, procedureDrafts, selectedPatientNumber})
-  const currentCourseKeyRef = useRef(currentCourseKey)
+  const savedProcedures = procedureDrafts.map((procedure) => ({...procedure, name: procedure.name.trim()}))
+  const courseVersion = JSON.stringify({dateKey, plans, procedureDrafts: savedProcedures})
+  const currentCourseKeyRef = useRef(courseVersion)
+  const activeRef = useRef(false)
+  const mountedRef = useRef(false)
+  const feedback = useGenerationFeedback(courseVersion, procedureDrafts.filter(item => item.isOptional).map(item => item.id))
 
   useEffect(() => {
-    currentCourseKeyRef.current = currentCourseKey
-    notify.dismiss(confirmationId)
-    return () => notify.dismiss(confirmationId)
-  }, [confirmationId, currentCourseKey])
+    currentCourseKeyRef.current = courseVersion
+  }, [courseVersion])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
-  const finishGeneration = async () => {
+  const current = (version: string) => mountedRef.current && currentCourseKeyRef.current === version && !planConflictRef.current
+  const finishGeneration = async (version: string) => {
+    if (!current(version)) return
+    try {
+      const result = await requestSchedule(dateKey, false)
+      if (!mountedRef.current) return
+      if (result.unscheduledCount > 0) {
+        feedback.presentIncomplete(result, version)
+        return
+      }
+      notifyGenerationResult(result)
+      feedback.clear()
+      if (current(version)) router.push("/?date=" + dateKey)
+    } catch (error) {
+      if (mountedRef.current) feedback.presentError(error, version, "save")
+    }
+  }
+
+  const confirmGeneration = async () => {
+    if (activeRef.current || isGenerating || feedback.stale || feedback.notice?.report.kind !== "confirmation" || !current(courseVersion)) return
+    activeRef.current = true
     setIsGenerating(true)
     try {
-      const result = await sendBackendRequest<SchedulePreview>("/v1/schedules/generate", "POST", {date: dateKey})
-      notifyGenerationResult(result)
-      publishScheduleWarnings([], courseVersion)
-      router.push("/?date=" + dateKey)
-    } catch {
-      // Shared API notifications explain why generation could not finish.
+      await finishGeneration(courseVersion)
     } finally {
-      setIsGenerating(false)
+      activeRef.current = false
+      if (mountedRef.current) setIsGenerating(false)
     }
   }
 
@@ -134,73 +126,63 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
 
   const submit = async () => {
     if (!validPlans) {
-      publishScheduleWarnings(planIssue ? [planIssue] : ["Проверьте назначения и количество сеансов."], courseVersion)
-      notify.constraint("Что нужно изменить перед составлением курса", planIssue ?? "Проверьте назначения и количество сеансов.")
+      feedback.present({kind: "validation", title: "Проверьте назначения пациентов",
+        description: "Исправьте перечисленные пункты перед расчётом.", warnings: []})
       return
     }
-    if (!validProcedures || planConflictRef.current || isGenerating) return
+    if (!validProcedures || planConflictRef.current || isGenerating || activeRef.current) return
+    activeRef.current = true
     setIsGenerating(true)
+    // A previous confirmation must never survive a new calculation.
+    feedback.clear()
     if (planSaveTimerRef.current !== null) {
       window.clearTimeout(planSaveTimerRef.current)
       planSaveTimerRef.current = null
     }
-    const savedProcedures = procedureDrafts.map((procedure) => ({...procedure, name: procedure.name.trim()}))
-    const savedCourseVersion = JSON.stringify({dateKey, plans, procedureDrafts: savedProcedures})
     try {
-      if (!(await saveProcedureDrafts(savedProcedures))) {
+      try {
+        if (!(await saveProcedureDrafts(savedProcedures))) {
+          setSaveError(true)
+          feedback.present({kind: "error", title: "Не удалось сохранить каталог", description: "Проверьте уведомления и повторите расчёт после сохранения каталога.", warnings: []})
+          return
+        }
+        await planSaveQueue.current
+        if (!current(courseVersion)) return
+        await savePlanDraft(plans, selectedPatientNumber)
+        setSaveError(false)
+      } catch (error) {
         setSaveError(true)
-        setIsGenerating(false)
+        if (error instanceof BackendRequestError && error.status === 409) {
+          planConflictRef.current = true
+          setPlanConflict(true)
+        }
+        if (mountedRef.current) feedback.presentError(error, courseVersion, "preview")
         return
       }
-      await planSaveQueue.current
-      await savePlanDraft(plans, selectedPatientNumber)
-      setSaveError(false)
+      if (!current(courseVersion) || !plans.some((plan) => plan.procedureIds.length)) return
+      const preview = await requestSchedule(dateKey, true)
+      if (!mountedRef.current) return
+      if (preview.unscheduledCount > 0) {
+        feedback.presentIncomplete(preview, courseVersion)
+        return
+      }
+      if (preview.warnings?.length) {
+        feedback.present({kind: "confirmation", title: "Проверьте ограничения курса",
+          description: "Предварительный расчёт завершён. Ознакомьтесь с предупреждениями перед сохранением.", result: preview, warnings: preview.warnings}, courseVersion)
+        return
+      }
+      if (!current(courseVersion)) {
+        notify.constraint("Назначения изменились", "Проверьте курс и нажмите «Составить курс процедур» ещё раз.")
+        return
+      }
+      await finishGeneration(courseVersion)
     } catch (error) {
-      setSaveError(true)
-      if (error instanceof BackendRequestError && error.status === 409) {
-        planConflictRef.current = true
-        setPlanConflict(true)
-      }
-      setIsGenerating(false)
-      return
-    }
-    if (!plans.some((plan) => plan.procedureIds.length)) {
-      setIsGenerating(false)
-      return
-    }
-    try {
-      const preview = await sendBackendRequest<SchedulePreview>("/v1/schedules/generate", "POST", {date: dateKey, preview: true})
-      if (preview && preview.unscheduledCount > 0) {
-        const summary = preview.searchStatus === "infeasible"
-          ? "Полный график невозможен при текущих ограничениях."
-          : "Поиск завершился без полного решения. Невозможность не доказана."
-        const warning = [summary, preview.infeasibilityProof, formatUnscheduledDetails(preview.unscheduledDetails ?? [], preview.unscheduledCount)].filter(Boolean).join("\n")
-        publishScheduleWarnings([warning], savedCourseVersion)
-        notify.constraint(preview.searchStatus === "infeasible" ? "Полный график невозможен" : "Не найден полный график", warning)
-        return
-      }
-      if (preview?.warnings?.length) {
-        publishScheduleWarnings(preview.warnings, savedCourseVersion)
-        const previewCourseKey = JSON.stringify({plans, procedureDrafts: savedProcedures, selectedPatientNumber})
-        notify.confirmConstraint(confirmationId, "Проверьте ограничения курса", preview.warnings.join("\n"), () => {
-          if (currentCourseKeyRef.current !== previewCourseKey) {
-            notify.constraint("Назначения изменились", "Проверьте курс и нажмите «Составить курс процедур» ещё раз.")
-            return
-          }
-          void finishGeneration()
-        })
-        return
-      }
-      publishScheduleWarnings([], savedCourseVersion)
-      const result = await sendBackendRequest<SchedulePreview>("/v1/schedules/generate", "POST", {date: dateKey})
-      notifyGenerationResult(result)
-      router.push("/?date=" + dateKey)
-    } catch {
-      // The shared API interceptor explains why generation was blocked.
+      if (mountedRef.current) feedback.presentError(error, courseVersion, "preview")
     } finally {
-      setIsGenerating(false)
+      activeRef.current = false
+      if (mountedRef.current) setIsGenerating(false)
     }
   }
 
-  return {changeCourseDate, flushPlanSaves, submit}
+  return {changeCourseDate, flushPlanSaves, submit, feedback, confirmGeneration}
 }
