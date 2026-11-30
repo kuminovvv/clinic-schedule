@@ -6,7 +6,7 @@
 
 | ID | Задача | Статус | Предлагаемая ветка |
 | --- | --- | --- | --- |
-| SCHED-01 | [Автопланировщик: обязательные и дополнительные сеансы](SCHED-01-optimizer.md) | Реализовано, локальные проверки пройдены | `feat/schedule-optimization` |
+| SCHED-01 | [Автопланировщик: обязательные и дополнительные сеансы](SCHED-01-optimizer.md) | Завершено: PR #1, CI пройден, merge в main | `feat/schedule-optimization` |
 | SCHED-02 | Переход к назначениям пациентов из календаря | Очередь | `fix/calendar-course-link` |
 | SCHED-03 | Читаемые ошибки и предупреждения | Очередь | `feat/schedule-feedback` |
 | SCHED-04 | Неполный график и ручное размещение остатка | Очередь | `feat/manual-session-placement` |
