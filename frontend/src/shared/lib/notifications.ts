@@ -28,6 +28,9 @@ export const notify = {
   success: (title: string, description: string) => showNotice("success", {title, description}),
   info: (title: string, description: string) => showNotice("info", {title, description}),
   constraint: (title: string, description: string) => showNotice("constraint", {title, description}),
+  // An explicit calculation is a new result even if its text is unchanged.
+  replace: (id: string, type: "constraint" | "error", title: string, description: string) =>
+    toast.add({id, type, title, description, timeout: type === "constraint" ? 15000 : 10000}),
   confirmConstraint: (id: string, title: string, description: string, onConfirm: () => void) => {
     toast.add({
       id,

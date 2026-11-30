@@ -1,4 +1,4 @@
-import {formatUnscheduledDetails, type UnscheduledDetail} from "./schedule-feedback"
+import type {UnscheduledDetail} from "./schedule-feedback"
 
 export type ApiFailure = {
   status?: number
@@ -18,7 +18,7 @@ export type UserErrorMessage = {
 }
 
 // Never show raw server errors, status codes, or internal component names to users.
-export const explainApiError = ({status, reason = "", path, method, unscheduledDetails = [], unscheduledCount = 0, searchStatus, infeasibilityProof}: ApiFailure): UserErrorMessage => {
+export const explainApiError = ({status, reason = "", path, method, unscheduledCount = 0, searchStatus, infeasibilityProof}: ApiFailure): UserErrorMessage => {
   const message = reason.toLowerCase()
   const isProcedure = path.startsWith("/v1/procedures")
   const isPlan = path.startsWith("/v1/day-plans")
@@ -141,7 +141,8 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledD
       return {type: "warning", title: "Дата вне срока пребывания", description: "Выберите день, когда пациент ещё находится на лечении."}
     }
     if (isSchedule) {
-      const details = formatUnscheduledDetails(unscheduledDetails, unscheduledCount)
+      if (unscheduledCount === 0 && !searchStatus) return {type: "warning", title: "Проверьте назначения пациентов", description: "Расчёт отклонён. Проверьте назначения, даты лечения и ограничения курса."}
+      const details = unscheduledCount > 0 ? `Не размещено обязательных сеансов: ${unscheduledCount}. Расписание не изменено.` : "Проверьте назначения, даты лечения и ограничения курса."
       if (searchStatus === "infeasible") return {type: "warning", title: "Полный график невозможен", description: [infeasibilityProof, details].filter(Boolean).join("\n")}
       if (searchStatus === "search_exhausted") return {type: "warning", title: "Не найден полный график", description: ["Поиск завершился без полного решения. Невозможность не доказана.", details].join("\n")}
       return {type: "warning", title: "Не удалось составить полный график", description: details}

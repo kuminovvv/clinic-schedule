@@ -1346,6 +1346,11 @@ func unscheduledProcedureDetails(plans []patientPlan, procedures map[string]proc
 	details := []unscheduledProcedure{}
 	for _, plan := range plans {
 		for _, procedureID := range plan.ProcedureIDs {
+			// The remainder describes mandatory demand only. Optional sessions
+			// are accounted for separately, after the mandatory search.
+			if procedures[procedureID].IsOptional {
+				continue
+			}
 			requested := plan.ProcedureCounts[procedureID]
 			completed := scheduled[plan.PatientNumber][procedureID]
 			if missing := requested - completed; missing > 0 {
@@ -1873,6 +1878,9 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 			"warnings":                  result.Warnings,
 			"searchStatus":              result.SearchStatus,
 			"infeasibilityProof":        result.InfeasibilityProof,
+			"optionalRequestedCount":    result.OptionalRequestedCount,
+			"optionalScheduledCount":    result.OptionalScheduledCount,
+			"optionalSkippedCount":      result.OptionalSkippedCount,
 		})
 		return
 	}

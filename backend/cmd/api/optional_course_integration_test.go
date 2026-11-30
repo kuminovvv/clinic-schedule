@@ -106,6 +106,9 @@ func TestOptionalCoursePersistenceIntegration(t *testing.T) {
 	if withOptional.ScheduledCount != 2 || withOptional.UnscheduledCount != 0 || withOptional.OptionalScheduledCount != 1 || withOptional.OptionalSkippedCount != 0 {
 		t.Fatalf("optional preview %+v", withOptional)
 	}
+	if len(withOptional.UnscheduledDetails) != 0 {
+		t.Fatalf("complete mandatory course must not report optional remainder: %+v", withOptional.UnscheduledDetails)
+	}
 	for _, a := range baseline.Appointments {
 		for _, b := range withOptional.Appointments {
 			if a.ProcedureID == b.ProcedureID && (a.StartAt != b.StartAt || a.EndAt != b.EndAt || a.Room != b.Room) {
@@ -136,6 +139,9 @@ func TestOptionalCoursePersistenceIntegration(t *testing.T) {
 	if skipped.ScheduledCount != 2 || skipped.UnscheduledCount != 0 || skipped.OptionalSkippedCount != 1 || skipped.OptionalScheduledCount != 0 {
 		t.Fatalf("optional skip must not fail course: %+v", skipped)
 	}
+	if len(skipped.UnscheduledDetails) != 0 {
+		t.Fatalf("skipped optional sessions must not enter mandatory details: %+v", skipped.UnscheduledDetails)
+	}
 	call(http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date}, api.generate)
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM appointments WHERE source_plan_date=$1 AND status='scheduled'", date).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("optional skip persisted wrong number: %d %v", count, err)
@@ -147,5 +153,46 @@ func TestOptionalCoursePersistenceIntegration(t *testing.T) {
 	incomplete := preview()
 	if incomplete.UnscheduledCount == 0 || incomplete.OptionalScheduledCount != 0 || incomplete.SearchStatus != "search_exhausted" || incomplete.InfeasibilityProof != "" {
 		t.Fatalf("incomplete course unexpectedly adds optional sessions: %+v", incomplete)
+	}
+	missing := 0
+	for _, detail := range incomplete.UnscheduledDetails {
+		if detail.ProcedureID == ids[2] {
+			t.Fatalf("optional procedure included in mandatory remainder: %+v", detail)
+		}
+		missing += detail.Missing
+	}
+	if missing != incomplete.UnscheduledCount {
+		t.Fatalf("mandatory remainder %d does not match count %d", missing, incomplete.UnscheduledCount)
+	}
+	var before, after string
+	const snapshot = `SELECT COALESCE(string_agg(id || ':' || start_at::text || ':' || end_at::text, ',' ORDER BY id), '') FROM appointments WHERE source_plan_date=$1`
+	if err := db.QueryRow(ctx, snapshot, date).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(scheduleRequest{Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRecorder()
+	api.generate(r, httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader(encoded)))
+	var refused scheduleResponse
+	if r.Code != http.StatusUnprocessableEntity || json.Unmarshal(r.Body.Bytes(), &refused) != nil {
+		t.Fatalf("incomplete save must be rejected: %d %s", r.Code, r.Body.String())
+	}
+	if refused.UnscheduledCount != incomplete.UnscheduledCount || refused.OptionalRequestedCount != 1 || refused.OptionalScheduledCount != 0 || refused.OptionalSkippedCount != 1 {
+		t.Fatalf("incomplete save report lost counts: %+v", refused)
+	}
+	missing = 0
+	for _, detail := range refused.UnscheduledDetails {
+		if detail.ProcedureID == ids[2] {
+			t.Fatalf("optional procedure included in rejected save: %+v", detail)
+		}
+		missing += detail.Missing
+	}
+	if missing != refused.UnscheduledCount {
+		t.Fatalf("rejected save details mismatch: %d != %d", missing, refused.UnscheduledCount)
+	}
+	if err := db.QueryRow(ctx, snapshot, date).Scan(&after); err != nil || before != after || before == "" {
+		t.Fatalf("incomplete save changed the existing calendar: %v", err)
 	}
 }
