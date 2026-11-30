@@ -7,6 +7,7 @@ import {fileURLToPath} from "node:url"
 import {setTimeout as delay} from "node:timers/promises"
 import {chromium} from "playwright"
 import {courseDate, startCourseFixture} from "./course-notification-fixture.mjs"
+import {verifyCalendarCourseLink} from "./check-calendar-course-link.mjs"
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 const docker = (...args) => execFileSync("docker", args, {encoding: "utf8"}).trim()
@@ -191,6 +192,7 @@ try {
   const browser = await chromium.launch({headless: true,
     ...(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {})})
   try {
+    await verifyCalendarCourseLink(browser, base)
     for (const mode of ["success", "exhausted", "infeasible", "confirmation", "stale"]) {
       await verify(browser, base, mode)
     }

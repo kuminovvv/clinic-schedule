@@ -64,7 +64,7 @@ export const PatientSelectionPanel = (props: PatientSelectionPanelProps) => {
               </div>
             )
           })}
-          {!plans.length && <p className="rounded-lg border border-dashed border-slate-300 px-3 py-6 text-center text-sm text-slate-500">Добавьте пациента, чтобы назначить процедуры.</p>}
+          {!plans.length && <p className="rounded-lg border border-dashed border-slate-300 px-3 py-6 text-center text-sm text-slate-500">На дату плана {formatDateLabel(courseKey)} сохранённых назначений нет. Добавьте пациента, чтобы назначить процедуры.</p>}
         </div>
       </aside>
       <section aria-label="Назначение процедур" className="flex min-h-0 min-w-0 flex-col rounded-[20px] bg-white p-3 sm:p-4">

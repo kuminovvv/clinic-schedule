@@ -1,5 +1,3 @@
-"use client"
-
 import {useEffect, type PointerEvent as ReactPointerEvent} from "react"
 import {createPortal} from "react-dom"
 import type {Appointment} from "@/entities/appointment"
@@ -12,7 +10,7 @@ export type AppointmentCluster = {
   top: number
 }
 
-type Props = {
+type AppointmentClusterPanelProps = {
   cluster: AppointmentCluster | null
   onClose: () => void
   onEdit: (appointment: Appointment) => void
@@ -23,9 +21,8 @@ type Props = {
 
 const timeLabel = (date: string) => date.slice(11, 16)
 
-export const AppointmentClusterPanel = ({
-  cluster, onClose, onEdit, onStartDrag, onCreate, onAssignProcedure,
-}: Props) => {
+export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => {
+  const {cluster, onClose, onEdit, onStartDrag, onCreate, onAssignProcedure} = props
   useEffect(() => {
     if (!cluster) return
     const handlePointer = (event: PointerEvent) => {
@@ -46,10 +43,18 @@ export const AppointmentClusterPanel = ({
   if (!cluster || typeof document === "undefined") return null
 
   const first = cluster.appointments[0]
-  const patientNumbers = [...new Set(cluster.appointments.flatMap((item) => item.patientNumber ? [item.patientNumber] : []))]
-  const courseAppointment = patientNumbers.length === 1
-    ? cluster.appointments.find((item) => item.patientNumber === patientNumbers[0]) ?? first
-    : {...first, patientNumber: undefined, sourcePlanDate: undefined}
+  const byCourse = new Map<string, Appointment[]>()
+  for (const appointment of cluster.appointments) {
+    const date = appointment.sourcePlanDate || cluster.day
+    const items = byCourse.get(date) ?? []
+    items.push(appointment)
+    byCourse.set(date, items)
+  }
+  const courseAppointments = [...byCourse].sort(([a], [b]) => a.localeCompare(b)).map(([date, items]) => {
+    const patients = [...new Set(items.flatMap((item) => item.patientNumber ? [item.patientNumber] : []))]
+    // The representative is used only for navigation, never for editing a session.
+    return {...items[0], sourcePlanDate: date, patientNumber: patients.length === 1 ? patients[0] : undefined}
+  })
   return createPortal(
     <section
       aria-label="Сеансы в группе"
@@ -92,10 +97,15 @@ export const AppointmentClusterPanel = ({
           </div>
         ))}
       </div>
-      <div className="mt-3 grid gap-2 border-t border-slate-100 pt-3">
-        <Button className="h-9 rounded-lg text-xs" onClick={() => onAssignProcedure(courseAppointment, cluster.day)} type="button" variant="outline">
-          {patientNumbers.length === 1 ? `Назначить процедуру пациенту ${patientNumbers[0]}` : "Открыть назначения пациентов"}
-        </Button>
+      <div className="mt-3 grid shrink-0 gap-2 border-t border-slate-100 pt-3">
+        <div className="grid max-h-[min(12rem,35dvh)] gap-2 overflow-y-auto">
+          {courseAppointments.map((appointment) => (
+            <Button className="h-auto min-h-9 rounded-lg text-xs whitespace-normal" key={appointment.sourcePlanDate} onClick={() => onAssignProcedure(appointment, cluster.day)} type="button" variant="outline">
+              {appointment.patientNumber ? `Назначить процедуру пациенту ${appointment.patientNumber}` : "Открыть назначения пациентов"}
+              {courseAppointments.length > 1 && ` · ${appointment.sourcePlanDate.split("-").reverse().join(".")}`}
+            </Button>
+          ))}
+        </div>
         <Button className="h-9 rounded-lg text-xs" onClick={() => onCreate(first)} type="button" variant="ghost">
           Новая отдельная запись
         </Button>
