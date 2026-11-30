@@ -5,6 +5,8 @@ export type Procedure = {
   /** Total minutes of preparation/changeover around treatment. */
   preparationMinutes: number
   isRelaxing: boolean
+  /** The entire procedure is used only to fill gaps in the mandatory schedule. */
+  isOptional?: boolean
   minIntervalDays: number
   defaultWeeklyCount: number
   /** Suggested number of sessions when the procedure is assigned to a patient. */

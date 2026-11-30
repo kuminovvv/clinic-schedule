@@ -21,6 +21,7 @@ type patientBundle struct {
 }
 
 type timeSlot struct {
+	id             string
 	start          time.Time
 	end            time.Time
 	patient        *int
@@ -232,9 +233,12 @@ func severityRank(severity string) int {
 }
 
 func roundUpToStep(value, dayStart time.Time, stepMinutes int) time.Time {
-	minutes := int(value.Sub(dayStart).Minutes())
-	step := ((minutes + stepMinutes - 1) / stepMinutes) * stepMinutes
-	return dayStart.Add(time.Duration(step) * time.Minute)
+	step := time.Duration(stepMinutes) * time.Minute
+	elapsed := value.Sub(dayStart)
+	if elapsed <= 0 {
+		return dayStart
+	}
+	return dayStart.Add(((elapsed + step - 1) / step) * step)
 }
 
 func uniqueInts(values []int) []int {

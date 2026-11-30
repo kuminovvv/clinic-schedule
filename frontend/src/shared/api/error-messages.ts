@@ -7,6 +7,8 @@ export type ApiFailure = {
   method: string
   unscheduledDetails?: UnscheduledDetail[]
   unscheduledCount?: number
+  searchStatus?: "complete" | "infeasible" | "search_exhausted"
+  infeasibilityProof?: string
 }
 
 export type UserErrorMessage = {
@@ -16,7 +18,7 @@ export type UserErrorMessage = {
 }
 
 // Never show raw server errors, status codes, or internal component names to users.
-export const explainApiError = ({status, reason = "", path, method, unscheduledDetails = [], unscheduledCount = 0}: ApiFailure): UserErrorMessage => {
+export const explainApiError = ({status, reason = "", path, method, unscheduledDetails = [], unscheduledCount = 0, searchStatus, infeasibilityProof}: ApiFailure): UserErrorMessage => {
   const message = reason.toLowerCase()
   const isProcedure = path.startsWith("/v1/procedures")
   const isPlan = path.startsWith("/v1/day-plans")
@@ -32,6 +34,15 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledD
     return {type: "error", title: "Не удалось связаться с программой", description: "Проверьте подключение и повторите действие."}
   }
   if (status === 409) {
+    if (message.includes("optional session outside mandatory gap")) {
+      return {type: "warning", title: "Дополнительная процедура вне свободного окна", description: "Дополнительный сеанс должен оставаться между обязательными процедурами пациента в один день. Перенесите или отмените дополнительный сеанс перед изменением обязательных записей."}
+    }
+    if (message.includes("protected session conflicts with current course assignments")) {
+      return {type: "warning", title: "Конфликт с защищённым сеансом", description: "Ранее изменённый вручную сеанс больше не соответствует назначениям, времени или ограничениям курса. Проверьте защищённые записи в календаре. Расписание не изменено."}
+    }
+    if (message.includes("protected sessions prevent changing procedure classification")) {
+      return {type: "warning", title: "Нельзя изменить тип защищённой процедуры", description: "У процедуры есть защищённые сеансы. Сначала согласуйте их изменение или отмену в календаре."}
+    }
     if (isProcedure && message.includes("catalog revision changed")) {
       return {type: "warning", title: "Каталог изменился в другом окне", description: "Сохранение остановлено. Обновите страницу и проверьте процедуры перед повторной правкой."}
     }
@@ -89,6 +100,15 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledD
     if (isPlan && message.includes("not enough prerequisite sessions")) {
       return {type: "warning", title: "Недостаточно расслабляющих сеансов", description: "Для каждого сложного сеанса нужен один назначенный расслабляющий. Увеличьте количество расслабляющих сеансов или уменьшите количество сложных."}
     }
+    if (isPlan && message.includes("linked procedure sessions must remain mandatory")) {
+      return {type: "warning", title: "Связанные процедуры обязательны", description: "Снимите признак дополнительной процедуры или сначала согласуйте изменение обязательной связи."}
+    }
+    if (isPlan && message.includes("invalid optional session count")) {
+      return {type: "warning", title: "Неверное количество дополнительных сеансов", description: "Дополнительных сеансов должно быть от нуля до общего количества назначенных сеансов."}
+    }
+    if (isSchedule && message.includes("no mandatory procedures assigned to patients")) {
+      return {type: "warning", title: "Нет обязательных назначений", description: "Оставьте хотя бы один обязательный сеанс. Дополнительные сеансы размещаются только между обязательными."}
+    }
     if (isSchedule && message.includes("no procedures assigned to patients")) {
       return {type: "warning", title: "Нет назначенных процедур", description: "Добавьте пациенту процедуры и число сеансов, сохраните назначения и повторите составление расписания."}
     }
@@ -105,11 +125,17 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledD
       return {type: "warning", title: "Дата вне срока пребывания", description: "Выберите день, когда пациент ещё находится на лечении."}
     }
     if (isSchedule) {
-      return {type: "warning", title: "Не все процедуры помещаются в курс", description: formatUnscheduledDetails(unscheduledDetails, unscheduledCount)}
+      const details = formatUnscheduledDetails(unscheduledDetails, unscheduledCount)
+      if (searchStatus === "infeasible") return {type: "warning", title: "Полный график невозможен", description: [infeasibilityProof, details].filter(Boolean).join("\n")}
+      if (searchStatus === "search_exhausted") return {type: "warning", title: "Не найден полный график", description: ["Поиск завершился без полного решения. Невозможность не доказана.", details].join("\n")}
+      return {type: "warning", title: "Не удалось составить полный график", description: details}
     }
     return {type: "warning", title: "Эти данные пока нельзя сохранить", description: "Проверьте выбранные даты и количество процедур."}
   }
   if (status === 400) {
+    if (isProcedure && message.includes("linked procedure sessions must remain mandatory")) {
+      return {type: "warning", title: "Связанные процедуры обязательны", description: "Сначала согласуйте изменение обязательной связи, затем отметьте процедуру дополнительной."}
+    }
     if (isSchedule && message.includes("experimental solver supports at most 80 sessions")) {
       return {type: "warning", title: "Слишком большой курс для тестового оптимизатора", description: "Текущий локальный CP-SAT поддерживает до 80 сеансов за один расчёт. Уменьшите число назначений для проверки."}
     }

@@ -8,8 +8,9 @@ import {Button} from "@/shared/ui/shadcn/button"
 import {Input} from "@/shared/ui/shadcn/input"
 import {Label} from "@/shared/ui/shadcn/label"
 import {Switch} from "@/shared/ui/shadcn/switch"
-import {Tooltip, TooltipContent, TooltipProvider, TooltipTrigger} from "@/shared/ui/shadcn/tooltip"
+import {TooltipProvider} from "@/shared/ui/shadcn/tooltip"
 import {CatalogPrerequisiteSelect} from "./catalog-prerequisite-select"
+import {ProcedureColumnHelp} from "./procedure-column-help"
 
 const NUMBER_LIMITS = {
   durationMinutes: {min: 1, max: 420},
@@ -21,64 +22,8 @@ const NUMBER_LIMITS = {
 
 // Compact enough for the page container at 1280px, without a forced
 // horizontal scrollbar. Numeric fields need little more than 3 digits.
-const catalogColumns = "xl:grid-cols-[minmax(9rem,1fr)_5.5rem_5.5rem_5rem_4.5rem_5rem_7rem_5.5rem_minmax(9rem,1fr)_2.25rem]"
+const catalogColumns = "xl:grid-cols-[minmax(9rem,1fr)_5.5rem_5.5rem_5rem_4.5rem_5rem_7rem_5.5rem_5.5rem_minmax(9rem,1fr)_2.25rem]"
 
-const COLUMN_HELP = {
-  duration: {
-    label: "Время, мин",
-    description: "Время самой процедуры без переодевания и подготовки. По умолчанию 30 минут.",
-  },
-  preparation: {
-    label: "Подгот., мин",
-    description: "Суммарное время перед и после процедуры, например 10 минут до и 10 минут после. По умолчанию 20 минут. Планировщик резервирует время процедуры плюс подготовку.",
-  },
-  interval: {
-    label: "Перерыв, дн.",
-    description: "Сколько полных дней должно пройти между сеансами одной процедуры у пациента. Значение 0 разрешает проводить её каждый день, но не дважды в один день.",
-  },
-  weekly: {
-    label: "В неделю",
-    description: "Максимальное количество сеансов за любые 7 последовательных дней (от 1 до 7). Этот предел соблюдается независимо от общего числа сеансов на курс.",
-  },
-  sessions: {
-    label: "На курс",
-    description: "Начальное число сеансов новой процедуры в плане пациента (от 1 до 365), но не больше длительности пребывания в днях. Не зависит от недельного предела. Уже назначенные пациентам процедуры не изменятся.",
-  },
-  relaxing: {
-    label: "Расслабл.",
-    description: "Признак расслабляющей процедуры. Для пациента высокой тяжести её можно назначить обязательной перед выбранными сложными процедурами. Сеансы размещаются раньше связанных сложных и выделяются бирюзовым цветом в календаре.",
-  },
-  prerequisite: {
-    label: "Перед сеансом",
-    description: "Для сложной процедуры можно выбрать расслабляющую подготовку. При назначении пациенту с высокой тяжестью она добавится автоматически и пройдёт в тот же день перед сложной процедурой. Для отдельного пациента правило можно изменить.",
-  },
-  room: {
-    label: "Кабинет",
-    description: "Необязательный кабинет процедуры, например 101 или Массажный. Если оставить пустым, процедура доступна по общему графику организации. При указании кабинета он не может быть занят двумя пациентами одновременно.",
-  },
-} as const
-
-type HelpField = keyof typeof COLUMN_HELP
-
-const ProcedureColumnHelp = ({field}: {field: HelpField}) => {
-  const {label, description} = COLUMN_HELP[field]
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        aria-label={`Пояснение: ${label}`}
-        className="inline-flex min-h-7 min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 text-left text-xs font-medium leading-tight text-slate-600 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-blue-500"
-        type="button"
-      >
-        <span>{label}</span>
-        <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-slate-300 text-[10px] leading-none text-slate-500">?</span>
-      </TooltipTrigger>
-      <TooltipContent align="start" className="max-w-[min(18rem,calc(100vw-2rem))] text-left leading-relaxed" side="bottom" sideOffset={6}>
-        {description}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
 
 type NumberField = keyof typeof NUMBER_LIMITS
 
@@ -142,6 +87,7 @@ export const ProcedureCatalog = (props: ProcedureCatalogProps) => {
           <ProcedureColumnHelp field="sessions" />
           <ProcedureColumnHelp field="room" />
           <ProcedureColumnHelp field="relaxing" />
+          <ProcedureColumnHelp field="optional" />
           <ProcedureColumnHelp field="prerequisite" />
           <span className="sr-only">Удалить</span>
         </div>}
@@ -154,7 +100,8 @@ export const ProcedureCatalog = (props: ProcedureCatalogProps) => {
             <ProcedureColumnHelp field="sessions" />
             <ProcedureColumnHelp field="room" />
             <ProcedureColumnHelp field="relaxing" />
-          <ProcedureColumnHelp field="prerequisite" />
+            <ProcedureColumnHelp field="optional" />
+            <ProcedureColumnHelp field="prerequisite" />
           </div>
         )}
         <div className="min-h-0 flex-1 overflow-hidden" ref={viewportRef}>
@@ -186,10 +133,11 @@ export const ProcedureCatalog = (props: ProcedureCatalogProps) => {
             <Input aria-label={`Кабинет процедуры ${procedure.name}`} className="h-9 w-full min-w-0 flex-1 rounded-lg px-2 text-sm text-slate-900" maxLength={80} onChange={(event) => onUpdateProcedureAction(procedure.id, {room: event.target.value})} placeholder="Любой" title="Необязательное поле: пустой кабинет — общий график организации" value={procedure.room ?? ""}/>
           </Label>
           <Label className="flex min-w-0 items-center gap-2 text-sm text-slate-600"><Switch aria-label={`Расслабляющая процедура: ${procedure.name}`} checked={procedure.isRelaxing} onCheckedChange={(checked) => onUpdateProcedureAction(procedure.id, {isRelaxing: checked})}/><span className="xl:hidden">Расслабляющая процедура</span></Label>
+          <Label className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground"><Switch aria-label={`Дополнительная процедура: ${procedure.name}`} checked={Boolean(procedure.isOptional)} onCheckedChange={(checked) => onUpdateProcedureAction(procedure.id, {isOptional: checked})}/><span className="xl:hidden">Дополнительная процедура</span></Label>
           <div className="min-w-0">
             <span className="mb-1 block text-xs text-slate-500 xl:hidden">Перед сеансом</span>
             <CatalogPrerequisiteSelect procedure={procedure} procedures={procedures}
-              onChange={(id) => onUpdateProcedureAction(procedure.id, {defaultPrerequisiteId: id})}/>
+              onChangeAction={(id) => onUpdateProcedureAction(procedure.id, {defaultPrerequisiteId: id})}/>
           </div>
           <Button aria-label={`Удалить ${procedure.name}`} className="size-9 justify-self-end rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 sm:justify-self-center" onClick={() => onRemoveProcedureAction(procedure.id)} size="icon" type="button" variant="ghost"><X className="size-4"/></Button>
         </article>) : <p className="p-6 text-center text-sm text-slate-500">Каталог пуст. Добавьте процедуру, чтобы продолжить.</p>}

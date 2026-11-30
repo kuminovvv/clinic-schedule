@@ -22,13 +22,14 @@ type patientAbsence struct {
 
 type absenceResult struct {
 	patientAbsence
-	AffectedCount    int           `json:"affectedCount"`
-	RescheduledCount int           `json:"rescheduledCount"`
-	ScheduledCount   int           `json:"scheduledCount"`
-	UnscheduledCount int           `json:"unscheduledCount"`
-	UnavailableCount int           `json:"unavailableCount"`
-	Appointments     []appointment `json:"appointments"`
-	Warnings         []string      `json:"warnings"`
+	AffectedCount          int           `json:"affectedCount"`
+	RescheduledCount       int           `json:"rescheduledCount"`
+	ScheduledCount         int           `json:"scheduledCount"`
+	UnscheduledCount       int           `json:"unscheduledCount"`
+	UnavailableCount       int           `json:"unavailableCount"`
+	OptionalCancelledCount int           `json:"optionalCancelledCount"`
+	Appointments           []appointment `json:"appointments"`
+	Warnings               []string      `json:"warnings"`
 }
 
 type storedTreatment struct {
@@ -41,6 +42,7 @@ type storedTreatment struct {
 	patient     *int
 	planDate    string
 	room        string
+	optional    bool
 }
 
 func parseISODate(value string) (time.Time, bool) {
@@ -199,7 +201,7 @@ func (s *server) savePatientAbsence(w http.ResponseWriter, r *http.Request) {
 
 	// Read all scheduled sessions of this admission before modifying anything.
 	// Locking them also makes optimistic manual moves conflict with this transaction.
-	rows, err := tx.Query(ctx, `SELECT id,start_at,end_at,COALESCE(source_procedure_id,''),manually_modified,generated_by_planner,room
+	rows, err := tx.Query(ctx, `SELECT id,start_at,end_at,COALESCE(source_procedure_id,''),manually_modified,generated_by_planner,room,is_optional
 		FROM appointments WHERE source_plan_date=$1 AND patient_number=$2 AND status='scheduled'
 		ORDER BY start_at,id FOR UPDATE`, input.Date, input.PatientNumber)
 	if err != nil {
@@ -209,7 +211,7 @@ func (s *server) savePatientAbsence(w http.ResponseWriter, r *http.Request) {
 	treatments := []storedTreatment{}
 	for rows.Next() {
 		var item storedTreatment
-		if err := rows.Scan(&item.id, &item.start, &item.end, &item.procedureID, &item.manual, &item.generated, &item.room); err != nil {
+		if err := rows.Scan(&item.id, &item.start, &item.end, &item.procedureID, &item.manual, &item.generated, &item.room, &item.optional); err != nil {
 			rows.Close()
 			writeError(w, 500, "could not load patient appointments")
 			return
@@ -329,6 +331,12 @@ func (s *server) savePatientAbsence(w http.ResponseWriter, r *http.Request) {
 		return procedureMap[move[i].procedureID].IsRelaxing && !procedureMap[move[j].procedureID].IsRelaxing
 	})
 	for _, previous := range move {
+		// An optional appointment on an absent day may be dropped. It must
+		// never consume a replacement slot needed by a mandatory session.
+		if previous.optional {
+			result.OptionalCancelledCount++
+			continue
+		}
 		p, ok := procedureMap[previous.procedureID]
 		if !ok {
 			result.UnscheduledCount++
@@ -407,7 +415,7 @@ func (s *server) savePatientAbsence(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, existing := range treatments {
 		if !movedIDs[existing.id] {
-			finalSessions = append(finalSessions, courseSession{id: existing.id, procedureID: existing.procedureID, start: existing.start, end: existing.end})
+			finalSessions = append(finalSessions, courseSession{id: existing.id, procedureID: existing.procedureID, start: existing.start, end: existing.end, optional: existing.optional})
 		}
 	}
 	for _, scheduled := range result.Appointments {
@@ -418,6 +426,10 @@ func (s *server) savePatientAbsence(w http.ResponseWriter, r *http.Request) {
 	if err := validateCourseSessions(input.PatientNumber, courseRules, finalSessions); err != nil {
 		result.UnscheduledCount++
 		result.Warnings = append(result.Warnings, err.Error())
+	}
+	if err := validateOptionalGaps(input.PatientNumber, finalSessions); err != nil {
+		result.UnscheduledCount++
+		result.Warnings = append(result.Warnings, "После переноса дополнительный сеанс останется без обязательных процедур до и после него. Перенесите или отмените его в календаре.")
 	}
 	result.RescheduledCount = len(result.Appointments)
 	result.ScheduledCount = result.RescheduledCount
@@ -438,6 +450,17 @@ func (s *server) savePatientAbsence(w http.ResponseWriter, r *http.Request) {
 	if input.Preview {
 		writeJSON(w, 200, result)
 		return
+	}
+	for _, previous := range move {
+		if !previous.optional {
+			continue
+		}
+		command, err := tx.Exec(ctx, `UPDATE appointments SET status='cancelled',updated_at=now()
+			WHERE id=$1 AND source_plan_date=$2 AND patient_number=$3 AND is_optional AND generated_by_planner AND NOT manually_modified AND status='scheduled'`, previous.id, input.Date, input.PatientNumber)
+		if err != nil || command.RowsAffected() != 1 {
+			writeError(w, 409, "optional session changed concurrently; retry rescheduling")
+			return
+		}
 	}
 	for _, item := range result.Appointments {
 		command, err := tx.Exec(ctx, `UPDATE appointments SET start_at=$1,end_at=$2,title=$3,description=$4,color=$5,updated_at=now()

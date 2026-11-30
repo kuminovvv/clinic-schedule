@@ -9,9 +9,24 @@ import {notify} from "@/shared/lib/notifications"
 import type {PatientPlan} from "../model/types"
 
 type SchedulePreview = {
+  searchStatus?: "complete" | "infeasible" | "search_exhausted"
+  infeasibilityProof?: string
+  scheduledCount: number
   unscheduledCount: number
   unscheduledDetails?: UnscheduledDetail[]
   warnings: string[]
+  optionalRequestedCount?: number
+  optionalScheduledCount?: number
+  optionalSkippedCount?: number
+}
+
+const notifyGenerationResult = (result: SchedulePreview | null | undefined) => {
+  if (!result || result.unscheduledCount > 0) return
+  const mandatory = `Обязательные сеансы: размещено ${result.scheduledCount} из ${result.scheduledCount}.`
+  const optional = result.optionalRequestedCount
+    ? `\nДополнительные сеансы: размещено ${result.optionalScheduledCount ?? 0}, пропущено ${result.optionalSkippedCount ?? 0}.`
+    : ""
+  notify.success("Расписание успешно составлено", mandatory + optional)
 }
 
 type UseScheduleGenerationProps = {
@@ -63,7 +78,8 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
   const finishGeneration = async () => {
     setIsGenerating(true)
     try {
-      await sendBackendRequest("/v1/schedules/generate", "POST", {date: dateKey})
+      const result = await sendBackendRequest<SchedulePreview>("/v1/schedules/generate", "POST", {date: dateKey})
+      notifyGenerationResult(result)
       publishScheduleWarnings([], courseVersion)
       router.push("/?date=" + dateKey)
     } catch {
@@ -155,9 +171,12 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     try {
       const preview = await sendBackendRequest<SchedulePreview>("/v1/schedules/generate", "POST", {date: dateKey, preview: true})
       if (preview && preview.unscheduledCount > 0) {
-        const warning = formatUnscheduledDetails(preview.unscheduledDetails ?? [], preview.unscheduledCount)
+        const summary = preview.searchStatus === "infeasible"
+          ? "Полный график невозможен при текущих ограничениях."
+          : "Поиск завершился без полного решения. Невозможность не доказана."
+        const warning = [summary, preview.infeasibilityProof, formatUnscheduledDetails(preview.unscheduledDetails ?? [], preview.unscheduledCount)].filter(Boolean).join("\n")
         publishScheduleWarnings([warning], savedCourseVersion)
-        notify.constraint("Не все сеансы помещаются в курс", warning)
+        notify.constraint(preview.searchStatus === "infeasible" ? "Полный график невозможен" : "Не найден полный график", warning)
         return
       }
       if (preview?.warnings?.length) {
@@ -173,7 +192,8 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
         return
       }
       publishScheduleWarnings([], savedCourseVersion)
-      await sendBackendRequest("/v1/schedules/generate", "POST", {date: dateKey})
+      const result = await sendBackendRequest<SchedulePreview>("/v1/schedules/generate", "POST", {date: dateKey})
+      notifyGenerationResult(result)
       router.push("/?date=" + dateKey)
     } catch {
       // The shared API interceptor explains why generation was blocked.

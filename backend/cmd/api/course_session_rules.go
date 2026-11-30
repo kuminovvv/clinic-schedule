@@ -23,6 +23,7 @@ type courseSession struct {
 	procedureID string
 	start       time.Time
 	end         time.Time
+	optional    bool
 }
 
 type courseConstraintQuerier interface {
@@ -59,7 +60,7 @@ func validateProposedCourseSessions(ctx context.Context, tx courseConstraintQuer
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT id,COALESCE(source_procedure_id,''),start_at,end_at
+	rows, err := tx.Query(ctx, `SELECT id,COALESCE(source_procedure_id,''),start_at,end_at,is_optional
 		FROM appointments WHERE source_plan_date=$1 AND patient_number=$2
 		AND status='scheduled' AND id<>$3`, courseDate, patient, excludedID)
 	if err != nil {
@@ -68,7 +69,7 @@ func validateProposedCourseSessions(ctx context.Context, tx courseConstraintQuer
 	sessions := []courseSession{}
 	for rows.Next() {
 		var session courseSession
-		if err := rows.Scan(&session.id, &session.procedureID, &session.start, &session.end); err != nil {
+		if err := rows.Scan(&session.id, &session.procedureID, &session.start, &session.end, &session.optional); err != nil {
 			rows.Close()
 			return err
 		}
@@ -82,7 +83,32 @@ func validateProposedCourseSessions(ctx context.Context, tx courseConstraintQuer
 	if candidate != nil {
 		sessions = append(sessions, *candidate)
 	}
-	return validateCourseSessions(patient, rules, sessions)
+	if err := validateCourseSessions(patient, rules, sessions); err != nil {
+		return err
+	}
+	return validateOptionalGaps(patient, sessions)
+}
+
+// An optional session must be bounded by two mandatory sessions on its
+// own day. Validate the post-edit schedule, including cancellation of anchors.
+func validateOptionalGaps(patient int, sessions []courseSession) error {
+	for _, extra := range sessions {
+		if !extra.optional {
+			continue
+		}
+		before, after := false, false
+		for _, required := range sessions {
+			if required.optional || required.procedureID == "" || !sameCalendarDate(required.start, extra.start) {
+				continue
+			}
+			before = before || !required.end.After(extra.start)
+			after = after || !required.start.Before(extra.end)
+		}
+		if !before || !after {
+			return fmt.Errorf("optional session outside mandatory gap: patient %d, %s at %s", patient, extra.procedureID, extra.start.Format("2006-01-02 15:04"))
+		}
+	}
+	return nil
 }
 
 // Validate the whole course, including protected and manually moved sessions.

@@ -57,7 +57,7 @@ def verify(browser, mode):
         page.get_by_role("button", name="Составить курс процедур").click()
         toast = page.locator('[data-slot="toast"][data-type="constraint"]')
         toast.wait_for(timeout=10000)
-        assert "помещаются" in toast.inner_text() if mode == "overflow" else "Проверьте ограничения курса" in toast.inner_text()
+        assert "Не найден полный график" in toast.inner_text() if mode == "overflow" else "Проверьте ограничения курса" in toast.inner_text()
         assert "За период пребывания не помещается" not in page.locator("main").inner_text()
         assert toast.locator("button[aria-label='Закрыть уведомление']").count() == 1
         assert not submissions, "generation must never run before explicit approval"

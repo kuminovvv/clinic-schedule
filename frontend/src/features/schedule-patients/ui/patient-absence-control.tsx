@@ -14,6 +14,7 @@ type Absence = {date: string; patientNumber: number; from: string; to: string; r
 type AbsenceResult = {
   affectedCount: number
   rescheduledCount: number
+  optionalCancelledCount?: number
   unscheduledCount: number
   unavailableCount: number
   warnings?: string[]
@@ -23,7 +24,15 @@ type AbsenceResult = {
 const asUtc = (day: string) => new Date(`${day}T00:00:00Z`)
 const displayDay = (day: string) => asUtc(day).toLocaleDateString("ru-RU", {day: "numeric", month: "short", timeZone: "UTC"})
 
-export function PatientAbsenceControl({courseKey, patientNumber, arrivalDate, departureDate}: {courseKey: string; patientNumber: number; arrivalDate: string; departureDate: string}) {
+type PatientAbsenceControlProps = {
+  courseKey: string
+  patientNumber: number
+  arrivalDate: string
+  departureDate: string
+}
+
+export const PatientAbsenceControl = (props: PatientAbsenceControlProps) => {
+  const {courseKey, patientNumber, arrivalDate, departureDate} = props
   const [open, setOpen] = useState(false)
   const [from, setFrom] = useState(arrivalDate)
   const [to, setTo] = useState(arrivalDate)
@@ -80,7 +89,7 @@ export function PatientAbsenceControl({courseKey, patientNumber, arrivalDate, de
         if (result.unscheduledCount > 0) notify.warning("Не все сеансы можно перенести", `Не помещаются в период лечения: ${result.unscheduledCount}. Измените даты лечения или отсутствия.`)
         if (result.warnings?.length) notify.warning("Проверьте перенос", result.warnings.join("\n"))
       } else {
-        notify.success("Отсутствие учтено", `Перенесено сеансов: ${result.rescheduledCount}. Остальные пациенты и ручные изменения сохранены.`)
+        notify.success("Отсутствие учтено", `Перенесено сеансов: ${result.rescheduledCount}.${result.optionalCancelledCount ? ` Дополнительных отменено: ${result.optionalCancelledCount}.` : ""} Остальные пациенты и ручные изменения сохранены.`)
         setOpen(false)
         reset()
         await loadAbsences()
@@ -127,6 +136,7 @@ export function PatientAbsenceControl({courseKey, patientNumber, arrivalDate, de
               <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
                 <p className="font-medium">Предварительный результат</p>
                 <p>Затронуто сеансов: {preview.affectedCount}. Планируется перенести: {preview.rescheduledCount}.</p>
+                {Boolean(preview.optionalCancelledCount) && <p>Дополнительных сеансов будет отменено: {preview.optionalCancelledCount}.</p>}
                 {preview.unscheduledCount === 0 && <p className="text-xs text-slate-500">Подтвердите, чтобы сохранить отсутствие и обновить расписание.</p>}
               </div>
             )}

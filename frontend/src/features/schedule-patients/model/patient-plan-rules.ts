@@ -14,6 +14,9 @@ export const requiredRelaxingSessions = (plan: PatientPlan): Record<string, numb
   return needed
 }
 
+export const isLinkedProcedure = (plan: PatientPlan, id: string): boolean =>
+  Boolean(plan.procedurePrerequisites?.[id]) || Object.values(plan.procedurePrerequisites ?? {}).includes(id)
+
 export const balanceRelaxingSessions = (plan: PatientPlan): PatientPlan => {
   const counts = {...plan.procedureCounts}
   for (const [id, required] of Object.entries(requiredRelaxingSessions(plan))) {
@@ -38,14 +41,14 @@ export const applyCatalogPrerequisites = (plan: PatientPlan, procedures: Procedu
   const overrides = plan.procedurePrerequisiteOverrides ?? {}
   for (const targetId of plan.procedureIds) {
     const target = byID.get(targetId)
-    if (!target || target.isRelaxing) continue
+    if (!target || target.isRelaxing || target.isOptional) continue
     const hasOverride = Object.prototype.hasOwnProperty.call(overrides, targetId)
     const relaxingId = hasOverride
       ? overrides[targetId]
       : target.defaultPrerequisiteId
     if (!relaxingId) continue
     const relaxing = byID.get(relaxingId)
-    if (!relaxing?.isRelaxing || relaxingId === targetId) continue
+    if (!relaxing?.isRelaxing || relaxing.isOptional || relaxingId === targetId) continue
     effective[targetId] = relaxingId
     if (!procedureIds.includes(relaxingId)) {
       procedureIds.push(relaxingId)
@@ -76,6 +79,9 @@ export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure
       }
       if (!Number.isInteger(count) || count < 1 || count > 365) {
         issues.push(`${label}: для «${procedure.name}» укажите целое количество сеансов от 1 до 365.`)
+      }
+      if (procedure.isOptional && isLinkedProcedure(plan, id)) {
+        issues.push(`${label}: «${procedure.name}» связана с обязательной подготовкой и не может быть дополнительной.`)
       }
     }
     const required = requiredRelaxingSessions(plan)
@@ -110,6 +116,7 @@ export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure
     for (const id of plan.procedureIds) {
       const procedure = procedures.find((item) => item.id === id)
       if (!procedure) continue
+      if (procedure.isOptional) continue
       const count = plan.procedureCounts[id] ?? 0
       const advice = frequencyAdvice(procedure, count, plan.stayDays)
       if (advice) {

@@ -113,8 +113,14 @@ func TestAbsencePreviewAndAtomicTargetedRelocationIntegration(t *testing.T) {
 	if err := db.QueryRow(ctx, `SELECT id FROM appointments WHERE source_plan_date=$1 AND start_at::date=$1::date`, date).Scan(&movedID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(ctx, `SELECT id,to_char(start_at,'YYYY-MM-DD"T"HH24:MI') FROM appointments WHERE source_plan_date=$1 AND start_at::date=$1::date+2`, date).Scan(&untouchedID, &untouchedTime); err != nil {
+	if err := db.QueryRow(ctx, `SELECT id,to_char(start_at,'YYYY-MM-DD"T"HH24:MI') FROM appointments WHERE source_plan_date=$1 AND id<>$2`, date, movedID).Scan(&untouchedID, &untouchedTime); err != nil {
 		t.Fatal(err)
+	}
+	// The legacy and fast solvers may choose different days for the
+	// unaffected session. Relocation must use the other available day.
+	expectedMovedTime := "2099-01-06T09:00"
+	if untouchedTime[:10] == "2099-01-06" {
+		expectedMovedTime = "2099-01-07T09:00"
 	}
 	input := patientAbsence{Date: date, PatientNumber: 1, From: date, To: date, Reason: "illness", Preview: true}
 	preview := callAbsenceHandler(t, api, input)
@@ -125,7 +131,7 @@ func TestAbsencePreviewAndAtomicTargetedRelocationIntegration(t *testing.T) {
 	if err := json.Unmarshal(preview.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.AffectedCount != 1 || result.RescheduledCount != 1 || result.UnscheduledCount != 0 || len(result.Appointments) != 1 || result.Appointments[0].ID != movedID || result.Appointments[0].StartAt != "2099-01-06T09:00" {
+	if result.AffectedCount != 1 || result.RescheduledCount != 1 || result.UnscheduledCount != 0 || len(result.Appointments) != 1 || result.Appointments[0].ID != movedID || result.Appointments[0].StartAt != expectedMovedTime {
 		t.Fatalf("targeted preview incorrect: %+v", result)
 	}
 	var absentCount int
@@ -144,7 +150,7 @@ func TestAbsencePreviewAndAtomicTargetedRelocationIntegration(t *testing.T) {
 	if err := db.QueryRow(ctx, `SELECT to_char(start_at,'YYYY-MM-DD"T"HH24:MI') FROM appointments WHERE id=$1`, untouchedID).Scan(&startUnchanged); err != nil {
 		t.Fatal(err)
 	}
-	if startMoved != "2099-01-06T09:00" || startUnchanged != untouchedTime {
+	if startMoved != expectedMovedTime || startUnchanged != untouchedTime {
 		t.Fatalf("unaffected session was changed: moved %s unaffected %s", startMoved, startUnchanged)
 	}
 	if repeat := callAbsenceHandler(t, api, input); repeat.Code != http.StatusOK {
