@@ -83,6 +83,8 @@ jobs:
       - name: Build backend binary
         working-directory: backend
         run: go build ./cmd/api
+      - name: Check rollback compatibility guard
+        run: bash deploy/scripts/check-rollback.sh
 
   test-frontend:
     name: Test Next.js

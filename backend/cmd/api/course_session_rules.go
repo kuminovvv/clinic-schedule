@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ type courseProcedureRule struct {
 	minDays      int
 	weeklyLimit  int
 	prerequisite string
+	alternatives []string
 	highSeverity bool
 	relaxing     bool
 }
@@ -67,6 +69,7 @@ func validateManualCourseGrid(ctx context.Context, tx pgx.Tx, config settings, i
 func loadCourseRules(ctx context.Context, db courseConstraintQuerier, courseDate string, patient int) (map[string]courseProcedureRule, error) {
 	rows, err := db.Query(ctx, `SELECT i.procedure_id,p.name,p.min_interval_days,p.default_weekly_count,
 			CASE WHEN d.severity='high' THEN COALESCE(i.prerequisite_procedure_id,'') ELSE '' END,
+			CASE WHEN d.severity='high' THEN i.prerequisite_alternative_ids ELSE '{}'::text[] END,
 			d.severity='high',p.is_relaxing
 		FROM day_plan_items i
 		JOIN day_plan_patients d ON d.schedule_date=i.schedule_date AND d.patient_number=i.patient_number
@@ -80,7 +83,7 @@ func loadCourseRules(ctx context.Context, db courseConstraintQuerier, courseDate
 	for rows.Next() {
 		var id string
 		var rule courseProcedureRule
-		if err := rows.Scan(&id, &rule.name, &rule.minDays, &rule.weeklyLimit, &rule.prerequisite, &rule.highSeverity, &rule.relaxing); err != nil {
+		if err := rows.Scan(&id, &rule.name, &rule.minDays, &rule.weeklyLimit, &rule.prerequisite, &rule.alternatives, &rule.highSeverity, &rule.relaxing); err != nil {
 			return nil, err
 		}
 		rules[id] = rule
@@ -181,31 +184,8 @@ func validateCourseSessions(patient int, rules map[string]courseProcedureRule, s
 		}
 		byProcedure[id] = occurrences
 	}
-	usedPrerequisites := map[string]bool{}
-	// Sorting paired targets ensures stable matching when multiple targets share
-	// the same relaxing procedure.
-	targets := []courseSession{}
-	for id, rule := range rules {
-		if rule.prerequisite != "" {
-			targets = append(targets, byProcedure[id]...)
-		}
-	}
-	sort.Slice(targets, func(i, j int) bool { return targets[i].start.Before(targets[j].start) })
-	for _, target := range targets {
-		prerequisiteID := rules[target.procedureID].prerequisite
-		matched := false
-		for _, relaxing := range byProcedure[prerequisiteID] {
-			if !usedPrerequisites[relaxing.id] &&
-				calendarDayNumber(relaxing.start) == calendarDayNumber(target.start) &&
-				!relaxing.end.After(target.start) {
-				usedPrerequisites[relaxing.id] = true
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return fmt.Errorf("patient %d: %q requires a separate earlier %q session on the same day", patient, rules[target.procedureID].name, rules[prerequisiteID].name)
-		}
+	if _, err := matchCoursePrerequisites(patient, rules, sessions); err != nil {
+		return err
 	}
 	// High-severity daily ordering also applies without an explicit pair.
 	// Use this same rule for manual edits, absences and generated schedules.
@@ -221,6 +201,84 @@ func validateCourseSessions(patient int, rules map[string]courseProcedureRule, s
 		}
 	}
 	return nil
+}
+
+// Find an injective matching between required targets and distinct earlier
+// same-day preparation sessions. An augmenting path can free a preparation
+// already matched to a flexible target for a more constrained target.
+// Return appointment IDs keyed by target appointment ID.
+func matchCoursePrerequisites(patient int, rules map[string]courseProcedureRule, sessions []courseSession) (map[string]string, error) {
+	allowed := func(rule courseProcedureRule) []string {
+		if len(rule.alternatives) > 0 {
+			return rule.alternatives
+		}
+		if rule.prerequisite != "" {
+			return []string{rule.prerequisite}
+		}
+		return nil
+	}
+	byDay := map[int64]map[string][]courseSession{}
+	targets := []courseSession{}
+	for _, session := range sessions {
+		if session.optional {
+			continue
+		}
+		day := calendarDayNumber(session.start)
+		if byDay[day] == nil {
+			byDay[day] = map[string][]courseSession{}
+		}
+		byDay[day][session.procedureID] = append(byDay[day][session.procedureID], session)
+		if len(allowed(rules[session.procedureID])) > 0 {
+			targets = append(targets, session)
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].start.Equal(targets[j].start) {
+			return targets[i].id < targets[j].id
+		}
+		return targets[i].start.Before(targets[j].start)
+	})
+	edges := make([][]string, len(targets))
+	for i, target := range targets {
+		for _, id := range allowed(rules[target.procedureID]) {
+			for _, prep := range byDay[calendarDayNumber(target.start)][id] {
+				if prep.id != target.id && !prep.end.After(target.start) {
+					edges[i] = append(edges[i], prep.id)
+				}
+			}
+		}
+		sort.Strings(edges[i])
+	}
+	owner := map[string]int{}
+	var augment func(int, map[string]bool) bool
+	augment = func(target int, seen map[string]bool) bool {
+		for _, prep := range edges[target] {
+			if seen[prep] {
+				continue
+			}
+			seen[prep] = true
+			if previous, used := owner[prep]; !used || augment(previous, seen) {
+				owner[prep] = target
+				return true
+			}
+		}
+		return false
+	}
+	for i, target := range targets {
+		if !augment(i, map[string]bool{}) {
+			rule := rules[target.procedureID]
+			names := []string{}
+			for _, id := range allowed(rule) {
+				names = append(names, rules[id].name)
+			}
+			return nil, fmt.Errorf("patient %d: %q requires a separate earlier %q session on the same day", patient, rule.name, strings.Join(names, " or "))
+		}
+	}
+	matches := make(map[string]string, len(owner))
+	for prep, target := range owner {
+		matches[targets[target].id] = prep
+	}
+	return matches, nil
 }
 
 // A proposed day must fit every seven-day window containing it.

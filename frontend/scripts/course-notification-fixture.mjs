@@ -10,7 +10,9 @@ const procedure = (id, name, isOptional) => ({
 })
 
 export const startCourseFixture = async (port = 0, host = "127.0.0.1") => {
-  let catalog = [procedure("required", "Массаж", false), procedure("extra", "Ароматерапия", true)]
+  let catalog = [procedure("required", "Массаж", false), procedure("extra", "Ароматерапия", true),
+    {...procedure("pool", "Бассейн", false), isRelaxing: true},
+    {...procedure("bath", "Ванна", false), isRelaxing: true}]
   let catalogRevision = 1
   let plan = {date: courseDate, revision: 1, selectedPatientNumber: 1, plans: [{
     patientNumber: 1, severity: "medium", arrivalDate: courseDate, departureDate: "2026-12-10",

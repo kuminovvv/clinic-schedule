@@ -11,6 +11,8 @@ export type PatientPlan = {
   procedurePrerequisites?: Record<string, string>
   /** Sparse per-patient override: null explicitly turns off catalog requirement. */
   procedurePrerequisiteOverrides?: Record<string, string | null>
+  /** Explicit alternatives: each target session needs exactly one of these preparations. */
+  procedurePrerequisiteAlternatives?: Record<string, string[]>
 }
 export type SavedDayPlan = {
   date: string

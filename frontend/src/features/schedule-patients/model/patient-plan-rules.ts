@@ -15,7 +15,39 @@ export const requiredRelaxingSessions = (plan: PatientPlan): Record<string, numb
 }
 
 export const isLinkedProcedure = (plan: PatientPlan, id: string): boolean =>
-  Boolean(plan.procedurePrerequisites?.[id]) || Object.values(plan.procedurePrerequisites ?? {}).includes(id)
+  Boolean(plan.procedurePrerequisites?.[id]) || Object.values(plan.procedurePrerequisites ?? {}).includes(id) ||
+  Boolean(plan.procedurePrerequisiteAlternatives?.[id]) || Object.values(plan.procedurePrerequisiteAlternatives ?? {}).some(ids => ids.includes(id))
+
+// Joint capacity check: a preparation session may serve only one target.
+// Augment across other targets when a more restrictive target needs its slot.
+export const canCoverAlternativePrerequisites = (plan: PatientPlan): boolean => {
+  const choices = {...Object.fromEntries(Object.entries(plan.procedurePrerequisites ?? {}).map(([id, prep]) => [id, [prep]])), ...plan.procedurePrerequisiteAlternatives}
+  const owners: Record<string, string[]> = {}
+  const reserve = (target: string, visited: Set<string>): boolean => {
+    for (const prep of choices[target] ?? []) {
+      if (visited.has(prep)) continue
+      visited.add(prep)
+      const assigned = owners[prep] ??= []
+      if (assigned.length < (plan.procedureCounts[prep] ?? 0)) {
+        assigned.push(target)
+        return true
+      }
+      for (let i = 0; i < assigned.length; i++) {
+        if (reserve(assigned[i], visited)) {
+          assigned[i] = target
+          return true
+        }
+      }
+    }
+    return false
+  }
+  return Object.keys(choices).every(target => {
+    for (let i = 0; i < (plan.procedureCounts[target] ?? 0); i++) {
+      if (!reserve(target, new Set())) return false
+    }
+    return true
+  })
+}
 
 export const balanceRelaxingSessions = (plan: PatientPlan): PatientPlan => {
   const counts = {...plan.procedureCounts}
@@ -32,7 +64,7 @@ export const balanceRelaxingSessions = (plan: PatientPlan): PatientPlan => {
  */
 export const applyCatalogPrerequisites = (plan: PatientPlan, procedures: Procedure[]): PatientPlan => {
   if (plan.severity !== "high") {
-    return {...plan, procedurePrerequisites: {}}
+    return {...plan, procedurePrerequisites: {}, procedurePrerequisiteAlternatives: {}}
   }
   const byID = new Map(procedures.map((procedure) => [procedure.id, procedure]))
   const procedureIds = [...plan.procedureIds]
@@ -42,6 +74,17 @@ export const applyCatalogPrerequisites = (plan: PatientPlan, procedures: Procedu
   for (const targetId of plan.procedureIds) {
     const target = byID.get(targetId)
     if (!target || target.isRelaxing || target.isOptional) continue
+    const alternatives = plan.procedurePrerequisiteAlternatives?.[targetId]
+    if (alternatives?.length) {
+      for (const id of alternatives) {
+        const relaxing = byID.get(id)
+        if (relaxing?.isRelaxing && !relaxing.isOptional && !procedureIds.includes(id)) {
+          procedureIds.push(id)
+          procedureCounts[id] = initialProcedureSessionCount(relaxing, plan.stayDays)
+        }
+      }
+      continue
+    }
     const hasOverride = Object.prototype.hasOwnProperty.call(overrides, targetId)
     const relaxingId = hasOverride
       ? overrides[targetId]
@@ -85,6 +128,17 @@ export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure
       }
     }
     const required = requiredRelaxingSessions(plan)
+    const alternatives = Object.entries(plan.procedurePrerequisiteAlternatives ?? {})
+    for (const [targetId, ids] of alternatives) {
+      const target = procedures.find(item => item.id === targetId)
+      if (plan.severity !== "high" || !target || target.isRelaxing || target.isOptional || !plan.procedureIds.includes(targetId) ||
+        ids.length < 2 || new Set(ids).size !== ids.length || ids.some(id => !plan.procedureIds.includes(id) || !procedures.some(p => p.id === id && p.isRelaxing && !p.isOptional))) {
+        issues.push(`${label}: проверьте альтернативные расслабляющие процедуры для «${target?.name ?? targetId}».`)
+      }
+    }
+    if (alternatives.length && !canCoverAlternativePrerequisites(plan)) {
+      issues.push(`${label}: не хватает сеансов выбранных расслабляющих процедур для всех связанных назначений. Увеличьте количество подготовительных сеансов или уменьшите количество сложных. Один сеанс подготовки нельзя использовать дважды.`)
+    }
     for (const [targetId, relaxingId] of Object.entries(plan.procedurePrerequisites ?? {})) {
       const target = procedures.find((item) => item.id === targetId)
       const relaxing = procedures.find((item) => item.id === relaxingId)

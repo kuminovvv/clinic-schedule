@@ -106,6 +106,76 @@ const verify = async (browser, base, mode) => {
   }
 }
 
+const verifyAlternatives = async (browser, base) => {
+  const page = await browser.newPage({viewport:{width:1440,height:900}})
+  try {
+    await page.goto(base + "/schedule/patients?date=" + courseDate)
+    await page.getByLabel("Степень тяжести: пациент 1").click()
+    await page.getByRole("option", {name:"Высокая"}).click()
+    const trigger = page.getByRole("button",{name:"Расслабляющие процедуры перед Массаж"})
+    await trigger.click()
+    await page.getByRole("checkbox",{name:"Бассейн",exact:true}).check()
+    await page.getByRole("checkbox",{name:"Ванна",exact:true}).check()
+    const saved = page.waitForResponse(res => res.url().includes("/v1/day-plans") && res.request().method()==="PUT" &&
+      res.request().postDataJSON().plans[0].procedurePrerequisiteAlternatives?.required?.length===2)
+    await page.getByRole("button",{name:"Применить",exact:true}).click()
+    assert.ok((await saved).ok())
+    assert.match(await trigger.innerText(), /Бассейн или Ванна/)
+    await page.reload()
+    await trigger.waitFor()
+    assert.match(await trigger.innerText(), /Бассейн или Ванна/)
+    await trigger.click()
+    assert.ok(await page.getByRole("checkbox",{name:"Бассейн",exact:true}).isChecked())
+    assert.ok(await page.getByRole("checkbox",{name:"Ванна",exact:true}).isChecked())
+    const popup = page.getByRole("dialog", {name:"Подготовка перед Массаж"})
+    const light = await popup.evaluate(el => getComputedStyle(el).backgroundColor)
+    await page.evaluate(() => document.documentElement.classList.add("dark"))
+    await page.emulateMedia({colorScheme:"dark"})
+    const dark = await popup.evaluate(el => getComputedStyle(el).backgroundColor)
+    assert.notEqual(dark, light, "Popover must use theme tokens")
+    await page.getByRole("button",{name:"По каталогу: не требуется",exact:true}).click()
+    const selected = page.getByRole("button",{name:"По каталогу: не требуется",exact:true})
+    assert.equal(await selected.getAttribute("aria-pressed"),"true")
+    assert.ok(await selected.evaluate(el => el.classList.contains("bg-accent") && el.classList.contains("text-accent-foreground")))
+    await page.getByRole("button",{name:"Отмена",exact:true}).click()
+    assert.match(await trigger.innerText(), /Бассейн или Ванна/)
+    await page.evaluate(() => document.documentElement.classList.remove("dark"))
+    await page.emulateMedia({colorScheme:"light"})
+    console.log("PASS: alternative preparations selected, saved and reloaded")
+    console.log("PASS: alternative picker light/dark theme and cancel")
+
+    const verifyRoleGuard = async () => {
+      await page.goto(base + "/schedule/procedures?date=" + courseDate)
+      let writes = 0
+      const countWrite = request => {
+        if (request.method()==="PUT" && request.url().includes("/v1/procedures")) writes++
+      }
+      page.on("request",countWrite)
+      try {
+        const toggle = page.getByRole("switch",{name:"Расслабляющая процедура: Бассейн",exact:true})
+        await toggle.click()
+        await page.getByText("Сначала измените список допустимых расслабляющих процедур в назначениях пациента.",{exact:true}).waitFor()
+        assert.equal(await toggle.getAttribute("aria-checked"),"true")
+        assert.equal(writes,0)
+      } finally {
+        page.off("request",countWrite)
+      }
+    }
+    await verifyRoleGuard()
+    await page.goto(base + "/schedule/patients?date=" + courseDate)
+    await trigger.click()
+    await page.getByRole("checkbox",{name:"Ванна",exact:true}).uncheck()
+    const singleSaved = page.waitForResponse(res => res.url().includes("/v1/day-plans") && res.request().method()==="PUT" &&
+      res.request().postDataJSON().plans[0].procedurePrerequisiteOverrides?.required==="pool")
+    await page.getByRole("button",{name:"Применить",exact:true}).click()
+    assert.ok((await singleSaved).ok())
+    await verifyRoleGuard()
+    console.log("PASS: linked catalog role changes blocked for alternative and single prerequisites")
+  } finally {
+    await page.close()
+  }
+}
+
 try {
   const base = await startFrontend()
   let ready = false
@@ -124,6 +194,7 @@ try {
     for (const mode of ["success", "exhausted", "infeasible", "confirmation", "stale"]) {
       await verify(browser, base, mode)
     }
+    await verifyAlternatives(browser, base)
   } finally {
     await browser.close()
   }

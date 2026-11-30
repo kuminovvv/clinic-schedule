@@ -47,6 +47,9 @@ type optimizerResult struct {
 // Missing Python/OR-Tools or solver errors fail explicitly, never silently
 // changing the schedule or falling back to a different optimizer.
 func createCourseScheduleCP(ctx context.Context, day time.Time, plans []patientPlan, procedures map[string]procedure, configuration settings, occupied []timeSlot, absences map[int]map[string]bool) (scheduleResponse, error) {
+	if hasAlternativePrerequisites(plans) {
+		return scheduleResponse{}, fmt.Errorf("experimental CP-SAT does not support alternative relaxing procedures; use the Go optimizer")
+	}
 	for _, plan := range plans {
 		if err := validateCoursePrerequisites(plan, procedures); err != nil {
 			return scheduleResponse{}, err

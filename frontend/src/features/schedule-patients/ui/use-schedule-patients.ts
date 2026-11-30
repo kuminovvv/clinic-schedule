@@ -109,21 +109,31 @@ export const useSchedulePatients = ({procedures, catalogRevision, initialPlan, d
             return applyCatalogPrerequisites({...plan, procedureCounts: {...plan.procedureCounts, [procedureId]: count}}, procedureDrafts)
         }))
     }
-    const changeProcedurePrerequisite = (patientNumber: number, procedureId: string, prerequisiteId: string | null | "catalog") => {
+    const changeProcedurePrerequisite = (patientNumber: number, procedureId: string, prerequisiteId: string | string[] | null) => {
         setPlans((all) => all.map((plan) => {
             if (plan.patientNumber !== patientNumber) return plan
             const procedurePrerequisites = {...plan.procedurePrerequisites}
             const procedurePrerequisiteOverrides = {...plan.procedurePrerequisiteOverrides}
+            const procedurePrerequisiteAlternatives = {...plan.procedurePrerequisiteAlternatives}
             delete procedurePrerequisites[procedureId]
+            delete procedurePrerequisiteAlternatives[procedureId]
             if (prerequisiteId === "catalog") {
                 delete procedurePrerequisiteOverrides[procedureId]
+            } else if (Array.isArray(prerequisiteId)) {
+                delete procedurePrerequisiteOverrides[procedureId]
+                procedurePrerequisiteAlternatives[procedureId] = prerequisiteId
             } else {
                 procedurePrerequisiteOverrides[procedureId] = prerequisiteId
             }
-            return applyCatalogPrerequisites({...plan, procedurePrerequisites, procedurePrerequisiteOverrides}, procedureDrafts)
+            return applyCatalogPrerequisites({...plan, procedurePrerequisites, procedurePrerequisiteOverrides, procedurePrerequisiteAlternatives}, procedureDrafts)
         }))
     }
     const toggleProcedure = (procedureId: string, checked: boolean) => {
+        const selectedPlan = plans.find(plan => plan.patientNumber === selectedPatientNumber)
+        if (!checked && selectedPlan && Object.values(selectedPlan.procedurePrerequisiteAlternatives ?? {}).some(ids => ids.includes(procedureId))) {
+            notify.warning("Процедура входит в альтернативную подготовку", "Сначала измените список допустимых расслабляющих процедур у связанного назначения.")
+            return
+        }
         setPlans((all) => all.map((plan) => {
         if (plan.patientNumber !== selectedPatientNumber) return plan
         const procedureIds = checked ? [...plan.procedureIds, procedureId] : plan.procedureIds.filter((id) => id !== procedureId)
@@ -133,15 +143,17 @@ export const useSchedulePatients = ({procedures, catalogRevision, initialPlan, d
             .map(([targetId]) => targetId) : []
         const procedurePrerequisites = Object.fromEntries(Object.entries(plan.procedurePrerequisites ?? {}).filter(([targetId, prerequisiteId]) => checked || targetId !== procedureId && prerequisiteId !== procedureId))
         const procedurePrerequisiteOverrides = {...plan.procedurePrerequisiteOverrides}
+        const procedurePrerequisiteAlternatives = {...plan.procedurePrerequisiteAlternatives}
         if (!checked) {
             delete procedurePrerequisiteOverrides[procedureId]
+            delete procedurePrerequisiteAlternatives[procedureId]
             for (const targetId of removedLinkedTargets) procedurePrerequisiteOverrides[targetId] = null
         }
         if (checked) {
             const procedure = procedureDrafts.find((item) => item.id === procedureId)
             procedureCounts[procedureId] = initialProcedureSessionCount(procedure, plan.stayDays)
         } else delete procedureCounts[procedureId]
-        return applyCatalogPrerequisites({...plan, procedureIds, procedureCounts, procedurePrerequisites, procedurePrerequisiteOverrides}, procedureDrafts)
+        return applyCatalogPrerequisites({...plan, procedureIds, procedureCounts, procedurePrerequisites, procedurePrerequisiteOverrides, procedurePrerequisiteAlternatives}, procedureDrafts)
         }))
     }
     const validPlans = planIssue === null

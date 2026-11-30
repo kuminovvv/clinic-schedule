@@ -6,7 +6,7 @@ import type {Procedure} from "@/entities/procedure"
 import {BackendRequestError, sendBackendRequest} from "@/shared/api/backend-client"
 import {notify} from "@/shared/lib/notifications"
 import type {PatientPlan} from "../model/types"
-import {catalogKey, hasProcedureLinks, removeProcedureFromPlan, validateProcedureCatalog} from "../model/procedure-catalog-rules"
+import {catalogKey, hasIncompatiblePatientRole, hasProcedureLinks, removeProcedureFromPlan, validateProcedureCatalog} from "../model/procedure-catalog-rules"
 
 const CATALOG_UPDATE_KEY = "clinic:procedure-catalog-updated"
 
@@ -135,6 +135,10 @@ export const useProcedureCatalog = (initialProcedures: Procedure[], initialRevis
     }
   }, [router, flushProcedureSaves])
   const updateProcedure = (id: string, changes: Partial<Procedure>) => {
+    if (changes.isRelaxing !== undefined && hasIncompatiblePatientRole(plans, id, changes.isRelaxing)) {
+      notify.warning("Процедура участвует в обязательной подготовке", "Сначала измените список допустимых расслабляющих процедур в назначениях пациента.")
+      return
+    }
     if (changes.isOptional && hasProcedureLinks(procedureDraftsRef.current, plans, id)) {
       notify.warning("Процедура участвует в обязательной подготовке", "Сначала согласуйте изменение обязательной связи.")
       return
@@ -150,25 +154,6 @@ export const useProcedureCatalog = (initialProcedures: Procedure[], initialRevis
     persistProcedureDrafts(procedureDraftsRef.current.map((procedure) => procedure.id === id
       ? {...procedure, ...changes, defaultPrerequisiteId: changes.isRelaxing ? "" : changes.defaultPrerequisiteId ?? procedure.defaultPrerequisiteId}
       : procedure))
-    if (changes.isRelaxing === undefined) return
-    const hasAffectedLinks = plans.some((plan) =>
-      Object.entries(plan.procedurePrerequisites ?? {}).some(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId === id : prerequisiteId === id,
-      ) || Object.entries(plan.procedurePrerequisiteOverrides ?? {}).some(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId === id : prerequisiteId === id,
-      ),
-    )
-    if (!hasAffectedLinks) return
-    setPlans((all) => all.map((plan) => ({
-      ...plan,
-      procedurePrerequisites: Object.fromEntries(Object.entries(plan.procedurePrerequisites ?? {}).filter(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId !== id : prerequisiteId !== id,
-      )),
-      procedurePrerequisiteOverrides: Object.fromEntries(Object.entries(plan.procedurePrerequisiteOverrides ?? {}).filter(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId !== id : prerequisiteId !== id,
-      )),
-    })))
-    notify.warning("Связь процедур обновлена", "Изменение типа процедуры убрало несовместимую связку из курсов пациентов.")
   }
   const addProcedure = () => persistProcedureDrafts([
     ...procedureDraftsRef.current,

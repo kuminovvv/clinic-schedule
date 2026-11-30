@@ -81,6 +81,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check rollback compatibility guard
+        run: bash deploy/scripts/check-rollback.sh
       - uses: docker/setup-buildx-action@v3
       - name: Validate production Docker Compose
         run: docker compose --env-file .env.production.example -f docker-compose.prod.yml config --quiet

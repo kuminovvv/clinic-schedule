@@ -18,6 +18,12 @@ func validateOptionalCounts(plan patientPlan) error {
 	for target, prerequisite := range plan.ProcedurePrerequisites {
 		linked[target], linked[prerequisite] = true, true
 	}
+	for target, alternatives := range plan.ProcedurePrerequisiteAlternatives {
+		linked[target] = true
+		for _, prerequisite := range alternatives {
+			linked[prerequisite] = true
+		}
+	}
 	for id, count := range plan.OptionalProcedureCounts {
 		if !selected[id] || count < 0 || (count != 0 && count != plan.ProcedureCounts[id]) {
 			return fmt.Errorf("patient %d: invalid optional session count", plan.PatientNumber)

@@ -90,8 +90,20 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 			rule := courseProcedureRule{name: pr.Name, minDays: pr.MinIntervalDays, weeklyLimit: pr.DefaultWeeklyCount, highSeverity: p.Severity == "high", relaxing: pr.IsRelaxing}
 			if p.Severity == "high" {
 				rule.prerequisite = p.ProcedurePrerequisites[id]
+				rule.alternatives = p.ProcedurePrerequisiteAlternatives[id]
 			}
 			rules[p.PatientNumber][id] = rule
+		}
+		// A preparation may have no remaining sessions because all of its
+		// appointments were protected. Still include it in the matching of
+		// protected targets during validation of the remaining graph.
+		for _, ids := range p.ProcedurePrerequisiteAlternatives {
+			for _, id := range ids {
+				if _, ok := rules[p.PatientNumber][id]; !ok {
+					pr := procedures[id]
+					rules[p.PatientNumber][id] = courseProcedureRule{name: pr.Name, minDays: pr.MinIntervalDays, weeklyLimit: pr.DefaultWeeklyCount, highSeverity: p.Severity == "high", relaxing: pr.IsRelaxing}
+				}
+			}
 		}
 	}
 	for i, s := range occupied {

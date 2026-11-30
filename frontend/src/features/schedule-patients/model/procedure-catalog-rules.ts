@@ -24,9 +24,17 @@ export const removeProcedureFromPlan = (plan: PatientPlan, id: string): PatientP
   procedureCounts: Object.fromEntries(Object.entries(plan.procedureCounts).filter(([procedureId]) => procedureId !== id)),
   procedurePrerequisites: Object.fromEntries(Object.entries(plan.procedurePrerequisites ?? {}).filter(([targetId, prerequisiteId]) => targetId !== id && prerequisiteId !== id)),
   procedurePrerequisiteOverrides: Object.fromEntries(Object.entries(plan.procedurePrerequisiteOverrides ?? {}).filter(([targetId, prerequisiteId]) => targetId !== id && prerequisiteId !== id)),
+  procedurePrerequisiteAlternatives: Object.fromEntries(Object.entries(plan.procedurePrerequisiteAlternatives ?? {}).filter(([targetId, ids]) => targetId !== id && !ids.includes(id))),
 })
 
 export const hasProcedureLinks = (procedures: Procedure[], plans: PatientPlan[], id: string) =>
   procedures.some((procedure) => procedure.defaultPrerequisiteId === id || (procedure.id === id && Boolean(procedure.defaultPrerequisiteId))) ||
   plans.some((plan) => Boolean(plan.procedurePrerequisites?.[id]) || Object.values(plan.procedurePrerequisites ?? {}).includes(id) ||
-    Boolean(plan.procedurePrerequisiteOverrides?.[id]) || Object.values(plan.procedurePrerequisiteOverrides ?? {}).includes(id))
+    Boolean(plan.procedurePrerequisiteOverrides?.[id]) || Object.values(plan.procedurePrerequisiteOverrides ?? {}).includes(id) ||
+    Boolean(plan.procedurePrerequisiteAlternatives?.[id]) || Object.values(plan.procedurePrerequisiteAlternatives ?? {}).some(ids => ids.includes(id)))
+
+export const hasIncompatiblePatientRole = (plans: PatientPlan[], id: string, relaxing: boolean) =>
+  plans.some(plan =>
+    Object.entries(plan.procedurePrerequisites ?? {}).some(([target, prep]) => relaxing ? target === id : prep === id) ||
+    Object.entries(plan.procedurePrerequisiteOverrides ?? {}).some(([target, prep]) => relaxing ? target === id : prep === id) ||
+    Object.entries(plan.procedurePrerequisiteAlternatives ?? {}).some(([target, ids]) => relaxing ? target === id : ids.includes(id)))

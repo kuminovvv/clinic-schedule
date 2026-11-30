@@ -26,6 +26,10 @@ const cases = [
   [{status:409, reason:"course appointment room must match catalog or existing booking",path:"/v1/appointments/1",method:"PUT"}, "Кабинет не соответствует назначению"],
   [{status:409, reason:"course appointment start must match calendar time step",path:"/v1/appointments/1",method:"PUT"}, "Начало сеанса не соответствует шагу календаря"],
   [{status:409, reason:"protected optional session does not fit new mandatory schedule",path:"/v1/schedules/generate",method:"POST"}, "Защищённая дополнительная процедура больше не помещается"],
+  [{status:400, reason:"invalid request body",path:"/v1/day-plans",method:"PUT"}, "Сервер не принял формат данных"],
+  [{status:400, reason:"linked procedures must preserve their relaxing or non-relaxing role",path:"/v1/procedures",method:"PUT"}, "Процедура участвует в обязательной подготовке"],
+  [{status:400, reason:"invalid procedure prerequisite alternatives",path:"/v1/day-plans",method:"PUT"}, "Проверьте альтернативную подготовку"],
+  [{status:422, reason:"prerequisite alternatives must be mandatory relaxing procedures",path:"/v1/day-plans",method:"PUT"}, "Проверьте альтернативную подготовку"],
 ]
 
 for (const [request, title] of cases) {

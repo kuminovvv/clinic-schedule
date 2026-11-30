@@ -65,8 +65,10 @@ type globalSeries struct {
 	plan         patientPlan
 	proc         procedure
 	prerequisite procedure
+	prepCounts   map[string]int
 	count        int
 	priority     float64
+	joint        bool
 }
 
 type globalDay struct {
@@ -172,11 +174,54 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 		}
 	}
 	var series []globalSeries
+	jointPlaced := map[int]map[string]int{}
 	for _, plan := range plans {
+		// Keep the existing quota-based strategy as a complementary search.
+		// On alternating retries, explore shared choices without fixing quotas.
+		if attempt%2 == 1 && plan.Severity == "high" && len(plan.ProcedurePrerequisiteAlternatives) > 0 {
+			choices := prerequisiteChoices(plan)
+			priority := 0.0
+			for _, id := range plan.ProcedureIDs {
+				p := procedures[id]
+				if len(choices[id]) > 0 {
+					priority += float64(plan.ProcedureCounts[id]) * 2
+					continue
+				}
+				load := float64(roomDemand[roomKey(p.Room)])
+				if roomKey(p.Room) == "" {
+					load = 0
+				}
+				series = append(series, globalSeries{plan: plan, proc: p, count: plan.ProcedureCounts[id], priority: load/100 + float64(plan.ProcedureCounts[id]*p.MinIntervalDays)*2 + float64(p.DurationMinutes)/5 + rng.Float64()*float64(20+attempt*5)})
+			}
+			series = append(series, globalSeries{plan: plan, joint: true, priority: priority})
+			continue
+		}
 		required := map[string]int{}
+		allocations := map[string]map[string]int{}
 		if plan.Severity == "high" {
-			for target, prep := range plan.ProcedurePrerequisites {
-				required[prep] += plan.ProcedureCounts[target]
+			if len(plan.ProcedurePrerequisiteAlternatives) > 0 {
+				// Vary allocation preference as well as day placement on retries.
+				plan.ProcedurePrerequisiteAlternatives = cloneAlternativePrerequisites(plan.ProcedurePrerequisiteAlternatives)
+				if attempt > 0 {
+					for _, id := range plan.ProcedureIDs {
+						options := plan.ProcedurePrerequisiteAlternatives[id]
+						rng.Shuffle(len(options), func(i, j int) { options[i], options[j] = options[j], options[i] })
+					}
+				}
+				var err error
+				allocations, err = allocatePrerequisiteCounts(plan)
+				if err != nil {
+					return result, err
+				}
+				for _, counts := range allocations {
+					for prep, count := range counts {
+						required[prep] += count
+					}
+				}
+			} else {
+				for target, prep := range plan.ProcedurePrerequisites {
+					required[prep] += plan.ProcedureCounts[target]
+				}
 			}
 		}
 		for _, id := range plan.ProcedureIDs {
@@ -186,8 +231,20 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 				continue
 			}
 			var prep procedure
+			var prepCounts map[string]int
 			if plan.Severity == "high" {
 				prep = procedures[plan.ProcedurePrerequisites[id]]
+				if len(plan.ProcedurePrerequisiteAlternatives[id]) > 0 {
+					prepCounts = allocations[id]
+					// A quota assigned to just one preparation still needs the
+					// ordinary pair lookahead, including its rolling weekly cap.
+					if len(prepCounts) == 1 {
+						for prepID := range prepCounts {
+							prep = procedures[prepID]
+						}
+						prepCounts = nil
+					}
+				}
 			}
 			// Prioritize scarce shared rooms and tight repetition patterns.
 			load := float64(roomDemand[roomKey(p.Room)])
@@ -198,13 +255,14 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 			if attempt > 0 {
 				priority += rng.Float64() * float64(20+attempt*5)
 			}
-			series = append(series, globalSeries{plan: plan, proc: p, prerequisite: prep, count: count, priority: priority})
+			series = append(series, globalSeries{plan: plan, proc: p, prerequisite: prep, prepCounts: prepCounts, count: count, priority: priority})
 		}
 	}
 	sort.SliceStable(series, func(i, j int) bool {
 		a, b := series[i], series[j]
-		if (a.prerequisite.ID != "") != (b.prerequisite.ID != "") {
-			return a.prerequisite.ID != ""
+		ap, bp := a.joint || a.prerequisite.ID != "" || len(a.prepCounts) > 0, b.joint || b.prerequisite.ID != "" || len(b.prepCounts) > 0
+		if ap != bp {
+			return ap
 		}
 		// Place high-severity relaxing treatments before their other treatments.
 		ar, br := a.plan.Severity == "high" && a.proc.IsRelaxing, b.plan.Severity == "high" && b.proc.IsRelaxing
@@ -221,9 +279,36 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 		if fixed[n] == nil {
 			fixed[n] = map[string][]int{}
 		}
+		if s.joint {
+			placed, err := globalJointPairs(ctx, days, s.plan, procedures, fixed[n], absences[n], step, attempt, rng)
+			if err != nil {
+				return result, err
+			}
+			jointPlaced[n] = placed
+			for target := range prerequisiteChoices(s.plan) {
+				if placed[target] < s.plan.ProcedureCounts[target] {
+					result.UnscheduledPatients = append(result.UnscheduledPatients, n)
+				}
+			}
+			continue
+		}
+		// All actual preparations used by the joint pass are already booked.
+		// Place only the remaining standalone prescriptions.
+		s.count -= jointPlaced[n][p.ID]
+		if s.count <= 0 {
+			continue
+		}
 		previous := append([]int(nil), fixed[n][p.ID]...)
 		prep := s.prerequisite
 		prepPrevious := append([]int(nil), fixed[n][prep.ID]...)
+		remainingPreps := map[string]int{}
+		prepIDs := []string{}
+		for id, count := range s.prepCounts {
+			remainingPreps[id] = count
+			prepIDs = append(prepIDs, id)
+		}
+		sort.Strings(prepIDs)
+		lastPrep := ""
 		placed := 0
 		last := -10000
 		for repeat := 0; repeat < s.count; repeat++ {
@@ -235,9 +320,11 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 				score       float64
 				future      bool
 				packed      []globalPlacement
+				prepID      string
 			}
 			var choices []choice
 			var freeDays []int
+			prepFreeDays := map[string][]int{}
 			for i := s.plan.StartOffset; i < s.plan.StartOffset+s.plan.StayDays; i++ {
 				d := &days[i]
 				if i < last+p.MinIntervalDays || absences[n][d.date.Format("2006-01-02")] {
@@ -255,7 +342,39 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 				}
 				var packed []globalPlacement
 				minute, ok := 0, false
-				if prep.ID != "" {
+				if len(prepIDs) > 0 {
+					// Each candidate is a real pair with one preparation. Respect
+					// its own interval and count, and prefer alternating when feasible.
+					for _, id := range prepIDs {
+						if remainingPreps[id] <= 0 || !globalDateAllowed(i, procedures[id], fixed[n][id]) {
+							continue
+						}
+						pair, fits := globalPackPair(d, n, procedures[id], p, step, attempt)
+						if !fits {
+							continue
+						}
+						target := float64(s.plan.StartOffset) + float64(repeat+1)*float64(s.plan.StayDays)/float64(s.count+1)
+						delta := float64(i) - target
+						if delta < 0 {
+							delta = -delta
+						}
+						score := float64(len(d.patients[n]))*3 + float64(len(d.rooms[roomKey(p.Room)]))*4 + delta
+						if id == lastPrep {
+							score += 2
+						}
+						score -= float64(remainingPreps[id]) / float64(max(1, s.count-repeat))
+						if attempt > 0 {
+							score += rng.Float64() * float64(2+attempt%8)
+						}
+						choices = append(choices, choice{day: i, score: score, packed: pair, prepID: id})
+						prepFreeDays[id] = append(prepFreeDays[id], i)
+						ok = true
+					}
+					if ok {
+						freeDays = append(freeDays, i)
+					}
+					continue
+				} else if prep.ID != "" {
 					if !globalDateAllowed(i, prep, prepPrevious) {
 						continue
 					}
@@ -287,6 +406,21 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 				if prep.ID != "" {
 					choices[i].future = choices[i].future && fastCanFitRemaining(choices[i].day, s.count-repeat-1, freeDays, prepPrevious, nil, prep.MinIntervalDays, globalWeeklyLimit(prep))
 				}
+				if choices[i].prepID != "" {
+					c := choices[i]
+					for _, id := range prepIDs {
+						need := remainingPreps[id]
+						used := append([]int(nil), fixed[n][id]...)
+						if id == c.prepID {
+							need--
+							used = append(used, c.day)
+						}
+						if !globalPrepQuotaFits(c.day, need, prepFreeDays[id], used, procedures[id]) {
+							choices[i].future = false
+							break
+						}
+					}
+				}
 			}
 			sort.SliceStable(choices, func(i, j int) bool {
 				if choices[i].future != choices[j].future {
@@ -299,7 +433,12 @@ func globalCourseAttempt(ctx context.Context, start time.Time, plans []patientPl
 			})
 			c := choices[0]
 			d := &days[c.day]
-			if prep.ID != "" {
+			if c.prepID != "" {
+				globalReplacePatientDay(d, n, c.packed)
+				remainingPreps[c.prepID]--
+				fixed[n][c.prepID] = append(fixed[n][c.prepID], c.day)
+				lastPrep = c.prepID
+			} else if prep.ID != "" {
 				globalReplacePatientDay(d, n, c.packed)
 				prepPrevious = append(prepPrevious, c.day)
 				fixed[n][prep.ID] = append(fixed[n][prep.ID], c.day)
@@ -347,6 +486,21 @@ func globalWeeklyLimit(p procedure) int {
 		return 7
 	}
 	return p.DefaultWeeklyCount
+}
+
+// Check the remaining preparation quota independently for each real procedure.
+// This is a lookahead heuristic, not a proof that the entire course fits.
+func globalPrepQuotaFits(after, need int, freeDays, used []int, p procedure) bool {
+	for _, day := range freeDays {
+		if need <= 0 {
+			return true
+		}
+		if day > after && globalDateAllowed(day, p, used) {
+			used = append(used, day)
+			need--
+		}
+	}
+	return need <= 0
 }
 
 func globalFindMinute(d *globalDay, patient int, p procedure, severity string, step, attempt int, rng *rand.Rand) (int, bool) {

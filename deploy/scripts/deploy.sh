@@ -59,14 +59,26 @@ compose() {
 finish() {
   local result="$1"
   trap - EXIT
+  local rollback_blocked=false
 
   if [[ "$result" -ne 0 && "$changed" == true ]]; then
     echo "Release $RELEASE_TAG failed. Restoring the previous configuration..." >&2
     # Stop both application versions before restoring their shared API contract.
     if [[ "$had_compose" == true ]]; then
-      compose stop frontend || true
-      compose stop backend || true
+      compose stop frontend || rollback_blocked=true
+      compose stop backend || rollback_blocked=true
+      # Older backends ignore alternative prerequisites and optional sessions.
+      # Fail closed if either feature is used or the database cannot be checked.
+      # to_jsonb also works against pre-018/019 tables.
+      local safe_to_rollback
+      if [[ "$rollback_blocked" == true ]] || ! safe_to_rollback="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT NOT EXISTS (SELECT 1 FROM day_plan_items i WHERE COALESCE(jsonb_array_length(to_jsonb(i)->'prerequisite_alternative_ids'),0)>0) AND NOT EXISTS (SELECT 1 FROM procedures p WHERE to_jsonb(p)->>'is_optional'='true') AND NOT EXISTS (SELECT 1 FROM appointments a WHERE to_jsonb(a)->>'is_optional'='true')")" || [[ "$safe_to_rollback" != t ]]; then
+        echo "Automatic rollback blocked: optional sessions or alternative prerequisites exist, or the database/writers could not be checked. Recover with a compatible release. Configuration backup: $backup_dir" >&2
+        rollback_blocked=true
+      fi
     fi
+  fi
+
+  if [[ "$result" -ne 0 && "$changed" == true && "$rollback_blocked" == false ]]; then
     cp -p -- "$backup_dir/.env" "$ENV_FILE"
 
     if [[ "$had_compose" == true ]]; then
@@ -99,7 +111,7 @@ finish() {
     fi
   fi
 
-  if [[ -n "$backup_dir" ]]; then
+  if [[ -n "$backup_dir" && "$rollback_blocked" == false ]]; then
     rm -rf -- "$backup_dir"
   fi
   if [[ -n "$docker_config_dir" ]]; then

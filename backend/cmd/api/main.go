@@ -64,18 +64,19 @@ type scheduleTask struct {
 }
 
 type patientPlan struct {
-	PatientNumber                  int                `json:"patientNumber"`
-	Severity                       string             `json:"severity"`
-	ProcedureIDs                   []string           `json:"procedureIds"`
-	ArrivalDate                    string             `json:"arrivalDate,omitempty"`
-	DepartureDate                  string             `json:"departureDate,omitempty"`
-	StayDays                       int                `json:"stayDays"`
-	StartOffset                    int                `json:"startOffset,omitempty"`
-	CourseKey                      string             `json:"-"`
-	ProcedureCounts                map[string]int     `json:"procedureCounts"`
-	OptionalProcedureCounts        map[string]int     `json:"-"` // Derived only for the optional placement pass.
-	ProcedurePrerequisites         map[string]string  `json:"procedurePrerequisites,omitempty"`
-	ProcedurePrerequisiteOverrides map[string]*string `json:"procedurePrerequisiteOverrides,omitempty"`
+	PatientNumber                     int                 `json:"patientNumber"`
+	Severity                          string              `json:"severity"`
+	ProcedureIDs                      []string            `json:"procedureIds"`
+	ArrivalDate                       string              `json:"arrivalDate,omitempty"`
+	DepartureDate                     string              `json:"departureDate,omitempty"`
+	StayDays                          int                 `json:"stayDays"`
+	StartOffset                       int                 `json:"startOffset,omitempty"`
+	CourseKey                         string              `json:"-"`
+	ProcedureCounts                   map[string]int      `json:"procedureCounts"`
+	OptionalProcedureCounts           map[string]int      `json:"-"` // Derived only for the optional placement pass.
+	ProcedurePrerequisites            map[string]string   `json:"procedurePrerequisites,omitempty"`
+	ProcedurePrerequisiteOverrides    map[string]*string  `json:"procedurePrerequisiteOverrides,omitempty"`
+	ProcedurePrerequisiteAlternatives map[string][]string `json:"procedurePrerequisiteAlternatives,omitempty"`
 }
 
 type dayPlan struct {
@@ -693,6 +694,11 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	// Serialize catalog updates and deletions so validation sees the full final
 	// state, including references from procedures outside this PUT batch.
+	// Use the same transaction lock as plan saves and calendar mutations.
+	if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
+		writeError(w, 500, "could not lock appointment changes")
+		return
+	}
 	if _, err := tx.Exec(r.Context(), "LOCK TABLE procedures IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		writeError(w, 500, "could not save procedures")
 		return
@@ -798,16 +804,20 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, item := range items {
-		if !item.IsOptional {
-			continue
-		}
-		var linked bool
-		if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM day_plan_items WHERE (procedure_id=$1 AND prerequisite_procedure_id IS NOT NULL) OR prerequisite_procedure_id=$1)`, item.ID).Scan(&linked); err != nil {
+		var linkedTarget, linkedPrep, overrideTarget bool
+		if err := tx.QueryRow(r.Context(), `SELECT
+			EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1 AND (prerequisite_procedure_id IS NOT NULL OR cardinality(prerequisite_alternative_ids)>0)),
+			EXISTS(SELECT 1 FROM day_plan_items WHERE prerequisite_procedure_id=$1 OR $1=ANY(prerequisite_alternative_ids)),
+			EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1 AND prerequisite_override_set)`, item.ID).Scan(&linkedTarget, &linkedPrep, &overrideTarget); err != nil {
 			writeError(w, 500, "could not check optional procedure links")
 			return
 		}
-		if linked {
+		if item.IsOptional && (linkedTarget || linkedPrep) {
 			writeError(w, 400, "linked procedure sessions must remain mandatory")
+			return
+		}
+		if ((linkedTarget || overrideTarget) && item.IsRelaxing) || (linkedPrep && !item.IsRelaxing) {
+			writeError(w, 400, "linked procedures must preserve their relaxing or non-relaxing role")
 			return
 		}
 	}
@@ -868,6 +878,10 @@ func (s *server) deleteProcedure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
+		writeError(w, 500, "could not lock appointment changes")
+		return
+	}
 	if _, err := tx.Exec(r.Context(), "LOCK TABLE procedures IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not check procedure usage")
 		return
@@ -886,7 +900,7 @@ func (s *server) deleteProcedure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var referenced, requiredByCatalog bool
-	if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1), EXISTS(SELECT 1 FROM procedures WHERE default_prerequisite_id=$1)", r.PathValue("id")).Scan(&referenced, &requiredByCatalog); err != nil {
+	if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1 OR $1=ANY(prerequisite_alternative_ids)), EXISTS(SELECT 1 FROM procedures WHERE default_prerequisite_id=$1)", r.PathValue("id")).Scan(&referenced, &requiredByCatalog); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not check procedure usage")
 		return
 	}
@@ -952,7 +966,7 @@ func loadDayPlan(ctx context.Context, db interface {
 	rows, err := db.Query(ctx, `SELECT p.patient_number,p.severity,p.stay_days,
 		COALESCE(to_char(p.arrival_date,'YYYY-MM-DD'),to_char(p.schedule_date,'YYYY-MM-DD')),
 		COALESCE(to_char(p.discharge_date,'YYYY-MM-DD'),to_char(p.schedule_date + p.stay_days - 1,'YYYY-MM-DD')),
-			i.procedure_id,i.session_count,i.prerequisite_procedure_id,i.prerequisite_override_set,i.prerequisite_override_id
+			i.procedure_id,i.session_count,i.prerequisite_procedure_id,i.prerequisite_override_set,i.prerequisite_override_id,i.prerequisite_alternative_ids
 		FROM day_plan_patients p LEFT JOIN day_plan_items i ON i.schedule_date=p.schedule_date AND i.patient_number=p.patient_number
 		WHERE p.schedule_date=$1 ORDER BY p.patient_number,i.position`, date)
 	if err != nil {
@@ -970,14 +984,15 @@ func loadDayPlan(ctx context.Context, db interface {
 		var prerequisiteID *string
 		var overrideSet *bool
 		var overrideID *string
-		if err := rows.Scan(&patientNumber, &severity, &stayDays, &arrivalDate, &departureDate, &procedureID, &sessionCount, &prerequisiteID, &overrideSet, &overrideID); err != nil {
+		var alternatives []string
+		if err := rows.Scan(&patientNumber, &severity, &stayDays, &arrivalDate, &departureDate, &procedureID, &sessionCount, &prerequisiteID, &overrideSet, &overrideID, &alternatives); err != nil {
 			return plan, err
 		}
 		index, exists := byPatient[patientNumber]
 		if !exists {
 			index = len(plan.Plans)
 			byPatient[patientNumber] = index
-			plan.Plans = append(plan.Plans, patientPlan{PatientNumber: patientNumber, Severity: severity, StayDays: stayDays, ArrivalDate: arrivalDate, DepartureDate: departureDate, CourseKey: date, ProcedureIDs: []string{}, ProcedureCounts: map[string]int{}, ProcedurePrerequisites: map[string]string{}, ProcedurePrerequisiteOverrides: map[string]*string{}})
+			plan.Plans = append(plan.Plans, patientPlan{PatientNumber: patientNumber, Severity: severity, StayDays: stayDays, ArrivalDate: arrivalDate, DepartureDate: departureDate, CourseKey: date, ProcedureIDs: []string{}, ProcedureCounts: map[string]int{}, ProcedurePrerequisites: map[string]string{}, ProcedurePrerequisiteOverrides: map[string]*string{}, ProcedurePrerequisiteAlternatives: map[string][]string{}})
 		}
 		if procedureID != nil {
 			plan.Plans[index].ProcedureIDs = append(plan.Plans[index].ProcedureIDs, *procedureID)
@@ -987,6 +1002,9 @@ func loadDayPlan(ctx context.Context, db interface {
 			}
 			if overrideSet != nil && *overrideSet {
 				plan.Plans[index].ProcedurePrerequisiteOverrides[*procedureID] = overrideID
+			}
+			if len(alternatives) > 0 {
+				plan.Plans[index].ProcedurePrerequisiteAlternatives[*procedureID] = alternatives
 			}
 		}
 	}
@@ -1012,7 +1030,6 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	seenPatients := map[int]bool{}
 	procedureIDs := map[string]bool{}
-	procedurePrerequisites := map[int]map[string]int{}
 	for _, patient := range plan.Plans {
 		if patient.PatientNumber < 1 || seenPatients[patient.PatientNumber] || (patient.Severity != "high" && patient.Severity != "medium" && patient.Severity != "low") || len(patient.ProcedureIDs) > 500 || patient.StayDays < 1 || patient.StayDays > 365 || len(patient.ProcedureCounts) != len(patient.ProcedureIDs) || len(patient.ProcedurePrerequisites) > len(patient.ProcedureIDs) || len(patient.ProcedurePrerequisiteOverrides) > len(patient.ProcedureIDs) {
 			writeError(w, http.StatusBadRequest, "invalid patient plan")
@@ -1033,10 +1050,6 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "invalid procedure prerequisite")
 				return
 			}
-			if procedurePrerequisites[patient.PatientNumber] == nil {
-				procedurePrerequisites[patient.PatientNumber] = map[string]int{}
-			}
-			procedurePrerequisites[patient.PatientNumber][prerequisiteID] += patient.ProcedureCounts[targetID]
 		}
 		for targetID, overrideID := range patient.ProcedurePrerequisiteOverrides {
 			if patient.Severity != "high" || !seenProcedures[targetID] {
@@ -1054,11 +1067,25 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		for prerequisiteID, requiredCount := range procedurePrerequisites[patient.PatientNumber] {
-			if patient.ProcedureCounts[prerequisiteID] < requiredCount {
-				writeError(w, http.StatusUnprocessableEntity, "not enough prerequisite sessions assigned")
+		for targetID, alternatives := range patient.ProcedurePrerequisiteAlternatives {
+			_, hasEffective := patient.ProcedurePrerequisites[targetID]
+			_, hasOverride := patient.ProcedurePrerequisiteOverrides[targetID]
+			if patient.Severity != "high" || !seenProcedures[targetID] || hasEffective || hasOverride || len(alternatives) < 2 || len(alternatives) > len(seenProcedures) {
+				writeError(w, http.StatusBadRequest, "invalid procedure prerequisite alternatives")
 				return
 			}
+			seen := map[string]bool{}
+			for _, id := range alternatives {
+				if !seenProcedures[id] || id == targetID || seen[id] {
+					writeError(w, http.StatusBadRequest, "invalid procedure prerequisite alternatives")
+					return
+				}
+				seen[id] = true
+			}
+		}
+		if _, err := allocatePrerequisiteCounts(patient); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "not enough prerequisite sessions assigned")
+			return
 		}
 	}
 	if plan.SelectedPatientNumber != nil && !seenPatients[*plan.SelectedPatientNumber] {
@@ -1178,6 +1205,18 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		for targetID, alternatives := range patient.ProcedurePrerequisiteAlternatives {
+			if procedureOptional[targetID] || procedureRelaxing[targetID] {
+				writeError(w, http.StatusUnprocessableEntity, "prerequisite alternatives must target a mandatory non-relaxing procedure")
+				return
+			}
+			for _, id := range alternatives {
+				if procedureOptional[id] || !procedureRelaxing[id] {
+					writeError(w, http.StatusUnprocessableEntity, "prerequisite alternatives must be mandatory relaxing procedures")
+					return
+				}
+			}
+		}
 	}
 	plan.Revision++
 	_, err = tx.Exec(r.Context(), "INSERT INTO day_plans(schedule_date,revision,selected_patient_number,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(schedule_date) DO UPDATE SET revision=EXCLUDED.revision,selected_patient_number=EXCLUDED.selected_patient_number,updated_at=now()", day, plan.Revision, plan.SelectedPatientNumber)
@@ -1203,7 +1242,7 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 				prerequisiteID = value
 			}
 			overrideID, overrideSet := patient.ProcedurePrerequisiteOverrides[procedureID]
-			if _, err = tx.Exec(r.Context(), "INSERT INTO day_plan_items(schedule_date,patient_number,procedure_id,position,session_count,prerequisite_procedure_id,prerequisite_override_set,prerequisite_override_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", day, patient.PatientNumber, procedureID, index, patient.ProcedureCounts[procedureID], prerequisiteID, overrideSet, overrideID); err != nil {
+			if _, err = tx.Exec(r.Context(), "INSERT INTO day_plan_items(schedule_date,patient_number,procedure_id,position,session_count,prerequisite_procedure_id,prerequisite_override_set,prerequisite_override_id,prerequisite_alternative_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::text[],'{}'))", day, patient.PatientNumber, procedureID, index, patient.ProcedureCounts[procedureID], prerequisiteID, overrideSet, overrideID, patient.ProcedurePrerequisiteAlternatives[procedureID]); err != nil {
 				writeError(w, http.StatusInternalServerError, "could not save patient procedures")
 				return
 			}
@@ -1596,6 +1635,7 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		remainingPlans[index] = patient
 		remainingPlans[index].ProcedureCounts = make(map[string]int, len(patient.ProcedureCounts))
 		remainingPlans[index].ProcedurePrerequisites = make(map[string]string, len(patient.ProcedurePrerequisites))
+		remainingPlans[index].ProcedurePrerequisiteAlternatives = cloneAlternativePrerequisites(patient.ProcedurePrerequisiteAlternatives)
 		for id, count := range patient.ProcedureCounts {
 			remainingPlans[index].ProcedureCounts[id] = count
 		}
@@ -1728,6 +1768,17 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		for targetID := range patient.ProcedurePrerequisites {
 			if !activeIDs[targetID] {
 				delete(patient.ProcedurePrerequisites, targetID)
+			}
+		}
+		for targetID := range patient.ProcedurePrerequisiteAlternatives {
+			if !activeIDs[targetID] {
+				delete(patient.ProcedurePrerequisiteAlternatives, targetID)
+			}
+		}
+		if len(patient.ProcedurePrerequisiteAlternatives) > 0 {
+			if _, err := allocatePrerequisiteCounts(*patient); err != nil {
+				writeError(w, http.StatusConflict, "protected session conflicts with current course assignments: "+err.Error())
+				return
 			}
 		}
 		if err := validateCoursePrerequisites(*patient, procedureMap); err != nil {

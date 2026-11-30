@@ -104,6 +104,9 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledD
     return {type: "warning", title: "Не удалось выполнить изменение", description: "Данные могли измениться. Обновите страницу и попробуйте ещё раз."}
   }
   if (status === 422) {
+    if (isPlan && message.includes("prerequisite alternatives must")) {
+      return {type: "warning", title: "Проверьте альтернативную подготовку", description: "Основная процедура должна быть обязательной и нерасслабляющей, а все варианты подготовки — обязательными расслабляющими процедурами."}
+    }
     if (isSchedule && (message.includes("manually protected") || message.includes("защищённые сеансы парой"))) {
       return {type: "warning", title: "Связанные сеансы изменены вручную", description: "Для сложной процедуры необходим более ранний расслабляющий сеанс в тот же день. Проверьте и при необходимости перенесите обе записи вместе, затем повторите расчёт."}
     }
@@ -146,6 +149,18 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledD
     return {type: "warning", title: "Эти данные пока нельзя сохранить", description: "Проверьте выбранные даты и количество процедур."}
   }
   if (status === 400) {
+    if ((isPlan || isSchedule || isProcedure) && message.includes("invalid request body")) {
+      return {type: "warning", title: "Сервер не принял формат данных", description: "Изменения не сохранены. Возможна несовместимость версий приложения и сервера. Не меняйте назначения из-за этой ошибки; проверьте обновление сервера и повторите сохранение."}
+    }
+    if (isProcedure && message.includes("linked procedures must preserve their relaxing")) {
+      return {type: "warning", title: "Процедура участвует в обязательной подготовке", description: "Сначала измените связанные назначения пациентов, затем измените тип процедуры."}
+    }
+    if (isPlan && message.includes("invalid procedure prerequisite alternatives")) {
+      return {type: "warning", title: "Проверьте альтернативную подготовку", description: "Выберите допустимые расслабляющие процедуры и убедитесь, что они назначены этому пациенту."}
+    }
+    if (isSchedule && message.includes("experimental cp-sat does not support alternative relaxing procedures")) {
+      return {type: "warning", title: "Тестовый CP-SAT пока не поддерживает альтернативы", description: "Используйте основной Go-планировщик."}
+    }
     if (isProcedure && message.includes("linked procedure sessions must remain mandatory")) {
       return {type: "warning", title: "Связанные процедуры обязательны", description: "Сначала согласуйте изменение обязательной связи, затем отметьте процедуру дополнительной."}
     }
