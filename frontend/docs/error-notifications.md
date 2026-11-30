@@ -40,8 +40,12 @@ notify.constraint("Не все сеансы помещаются в курс", "
 
 ```powershell
 python scripts/check-error-notifications.py
-python scripts/check-course-notifications.py
 node --experimental-strip-types scripts/check-error-messages.mjs
+pnpm run build
+pnpm exec playwright install chromium
+pnpm run test:course-notifications
 ```
 
 Первый скрипт проверяет браузер с локально запущенным фронтендом. Запросы с ошибками подменяются внутри браузера; данные приложения не изменяются.
+
+Тест уведомлений курса самостоятельно запускает отдельный standalone frontend и локальный фиктивный backend. Проверяет успешный расчёт с обоими счётчиками дополнительных, исчерпание поиска, доказанную невозможность, подтверждение предупреждений и его отмену после изменения назначений. Реальная БД и работающий сайт не используются. В CI браузер устанавливается через Playwright. Если локальный standalone занят, можно собрать Docker-образ frontend, указать его в `CLINIC_TEST_FRONTEND_IMAGE` и запустить тот же тест. Для установленного Chrome можно указать `PLAYWRIGHT_CHANNEL=chrome`.

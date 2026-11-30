@@ -75,6 +75,11 @@ jobs:
       - name: Run backend tests
         working-directory: backend
         run: go test -count=1 ./...
+      - name: Run tests with production optimizer
+        working-directory: backend
+        run: go test -count=1 ./...
+        env:
+          CLINIC_COURSE_OPTIMIZER: fast
       - name: Build backend binary
         working-directory: backend
         run: go build ./cmd/api
@@ -105,8 +110,14 @@ jobs:
         run: pnpm exec next typegen && pnpm exec tsc --noEmit
       - name: Lint
         run: pnpm run lint
+      - name: Check API error notifications
+        run: node --experimental-strip-types scripts/check-error-messages.mjs
       - name: Build frontend
         run: pnpm run build
+      - name: Install browser for regression checks
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Test course notifications
+        run: pnpm run test:course-notifications
 
   publish:
     name: Publish versioned images

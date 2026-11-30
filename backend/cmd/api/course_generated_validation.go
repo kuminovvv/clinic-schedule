@@ -9,7 +9,7 @@ import (
 // Validate a newly generated result independently of its search strategy.
 // Existing occupancy is immutable; counts refer to the remaining assignments.
 func validateGeneratedCourse(start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, result scheduleResponse) error {
-	mandatory, optional, err := validateCourseAppointments(start, plans, procedures, config, occupied, absences, result.Appointments, false)
+	mandatory, optional, err := validateCourseAppointments(start, plans, procedures, config, occupied, absences, result.Appointments, nil, false)
 	if err != nil {
 		return err
 	}
@@ -46,15 +46,23 @@ func withoutCourseAppointments(occupied []timeSlot, appointments []appointment) 
 }
 
 func validateProtectedCourseAppointments(start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, protected []appointment) error {
-	_, _, err := validateCourseAppointments(start, plans, procedures, config, withoutCourseAppointments(occupied, protected), absences, protected, false)
+	_, _, err := validateCourseAppointments(start, plans, procedures, config, withoutCourseAppointments(occupied, protected), absences, protected, protectedRoomSnapshots(protected), false)
 	return err
+}
+
+func protectedRoomSnapshots(protected []appointment) map[string]string {
+	rooms := make(map[string]string, len(protected))
+	for _, a := range protected {
+		rooms[a.ID] = a.Room
+	}
+	return rooms
 }
 
 // The final independent pass checks the complete resulting admission, including
 // protected sessions and extras, against the original (not remaining) counts.
 func validateFinalCourse(start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, protected []appointment, result scheduleResponse) error {
 	all := append(append([]appointment(nil), protected...), result.Appointments...)
-	mandatory, optional, err := validateCourseAppointments(start, plans, procedures, config, withoutCourseAppointments(occupied, protected), absences, all, result.UnscheduledCount == 0)
+	mandatory, optional, err := validateCourseAppointments(start, plans, procedures, config, withoutCourseAppointments(occupied, protected), absences, all, protectedRoomSnapshots(protected), result.UnscheduledCount == 0)
 	if err != nil {
 		return err
 	}
@@ -64,7 +72,7 @@ func validateFinalCourse(start time.Time, plans []patientPlan, procedures map[st
 	return nil
 }
 
-func validateCourseAppointments(start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, appointments []appointment, checkGaps bool) (mandatory, optional int, err error) {
+func validateCourseAppointments(start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, appointments []appointment, bookedRooms map[string]string, checkGaps bool) (mandatory, optional int, err error) {
 	key := start.Format("2006-01-02")
 	if len(plans) > 0 && plans[0].CourseKey != "" {
 		key = plans[0].CourseKey
@@ -79,7 +87,7 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 		rules[p.PatientNumber] = map[string]courseProcedureRule{}
 		for _, id := range p.ProcedureIDs {
 			pr := procedures[id]
-			rule := courseProcedureRule{name: pr.Name, minDays: pr.MinIntervalDays, weeklyLimit: pr.DefaultWeeklyCount}
+			rule := courseProcedureRule{name: pr.Name, minDays: pr.MinIntervalDays, weeklyLimit: pr.DefaultWeeklyCount, highSeverity: p.Severity == "high", relaxing: pr.IsRelaxing}
 			if p.Severity == "high" {
 				rule.prerequisite = p.ProcedurePrerequisites[id]
 			}
@@ -90,7 +98,7 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 		if s.patient != nil && (s.sourcePlanDate == "" || s.sourcePlanDate == key) {
 			n := *s.patient
 			if _, ok := rules[n][s.procedureID]; ok {
-				sessions[n] = append(sessions[n], courseSession{id: fmt.Sprintf("fixed-%d", i), procedureID: s.procedureID, start: s.start, end: s.end})
+				sessions[n] = append(sessions[n], courseSession{id: fmt.Sprintf("fixed-%d", i), procedureID: s.procedureID, start: s.start, end: s.end, optional: procedures[s.procedureID].IsOptional})
 			}
 		}
 	}
@@ -115,12 +123,7 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 			return 0, 0, err
 		}
 		offset := int(calendarDayNumber(s.start) - calendarDayNumber(start))
-		step := config.TimeStepMinutes
-		if step <= 0 {
-			step = 10
-		}
-		workStart, _ := minutesFromClock(config.dayAt(s.start).Start)
-		gridAligned := (s.start.Hour()*60+s.start.Minute()-workStart)%step == 0
+		gridAligned := courseGridAligned(config, s.start)
 		if !gridAligned && !a.Optional {
 			for _, prior := range slots {
 				if prior.patient != nil && *prior.patient == n && (prior.sourcePlanDate == "" || prior.sourcePlanDate == key) && prior.procedureID != "" && !procedures[prior.procedureID].IsOptional && sameCalendarDate(prior.start, s.start) && prior.end.Equal(s.start) {
@@ -129,7 +132,12 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 				}
 			}
 		}
-		if offset < plan.StartOffset || offset >= plan.StartOffset+plan.StayDays || absences[n][s.start.Format("2006-01-02")] || !config.allowsAppointment(s.start, s.end) || !gridAligned || s.end.Sub(s.start) != time.Duration(p.DurationMinutes+p.PreparationMinutes)*time.Minute || !sameRoomOrEmpty(a.Room, p.Room) {
+		room := p.Room
+		if booked, ok := bookedRooms[a.ID]; ok {
+			// The actual booked resource is a snapshot, not a new booking.
+			room = booked
+		}
+		if offset < plan.StartOffset || offset >= plan.StartOffset+plan.StayDays || absences[n][s.start.Format("2006-01-02")] || !config.allowsAppointment(s.start, s.end) || !gridAligned || s.end.Sub(s.start) != time.Duration(p.DurationMinutes+p.PreparationMinutes)*time.Minute || !sameRoomOrEmpty(a.Room, room) {
 			return 0, 0, fmt.Errorf("patient %d, %s at %s: invalid stay, work window, duration, room or time step", n, p.Name, a.StartAt)
 		}
 		for _, other := range slots {
@@ -157,18 +165,6 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 		if checkGaps {
 			if err := validateOptionalGaps(n, list); err != nil {
 				return 0, 0, err
-			}
-		}
-		if byPatient[n].Severity == "high" {
-			for _, a := range list {
-				if !procedures[a.procedureID].IsRelaxing {
-					continue
-				}
-				for _, b := range list {
-					if !procedures[b.procedureID].IsRelaxing && sameCalendarDate(a.start, b.start) && b.start.Before(a.end) {
-						return 0, 0, fmt.Errorf("patient %d: relaxing %s must precede %s on %s", n, a.procedureID, b.procedureID, a.start.Format("2006-01-02"))
-					}
-				}
 			}
 		}
 	}

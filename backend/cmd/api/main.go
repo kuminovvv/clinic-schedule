@@ -378,8 +378,10 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not lock appointment day")
 		return
 	}
+	var workingHours settings
 	if item.Status != "cancelled" {
-		workingHours, loadErr := loadSettings(r.Context(), tx)
+		var loadErr error
+		workingHours, loadErr = loadSettings(r.Context(), tx)
 		if loadErr != nil {
 			writeError(w, 500, "could not load organization hours")
 			return
@@ -393,8 +395,9 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 	var sourcePlanDate string
 	var previousPatient *int
 	var wasGenerated bool
+	var previousRoom string
 	item.Optional = false // Only the server's course planner assigns this flag.
-	err = tx.QueryRow(r.Context(), "SELECT COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),patient_number,generated_by_planner,is_optional FROM appointments WHERE id=$1 FOR UPDATE", item.ID).Scan(&procedureID, &sourcePlanDate, &previousPatient, &wasGenerated, &item.Optional)
+	err = tx.QueryRow(r.Context(), "SELECT COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),patient_number,generated_by_planner,is_optional,room FROM appointments WHERE id=$1 FOR UPDATE", item.ID).Scan(&procedureID, &sourcePlanDate, &previousPatient, &wasGenerated, &item.Optional, &previousRoom)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, 500, "could not load appointment procedure")
 		return
@@ -440,11 +443,32 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if procedureID != "" && item.PatientNumber != nil && item.Status != "cancelled" {
-		var minInterval int
-		var procedureName string
-		if err := tx.QueryRow(r.Context(), "SELECT min_interval_days,name FROM procedures WHERE id=$1", procedureID).Scan(&minInterval, &procedureName); err != nil {
+		var minInterval, duration, preparation int
+		var procedureName, catalogRoom string
+		var catalogOptional bool
+		if err := tx.QueryRow(r.Context(), "SELECT min_interval_days,name,duration_minutes,preparation_minutes,room,is_optional FROM procedures WHERE id=$1", procedureID).Scan(&minInterval, &procedureName, &duration, &preparation, &catalogRoom, &catalogOptional); err != nil {
 			writeError(w, 409, "procedure was removed from catalog")
 			return
+		}
+		if sourcePlanDate != "" {
+			if item.Optional != catalogOptional {
+				writeError(w, 409, "protected session conflicts with current course assignments: procedure classification changed")
+				return
+			}
+			if end.Sub(start) != time.Duration(duration+preparation)*time.Minute {
+				writeError(w, 409, fmt.Sprintf("course appointment duration must match catalog: %d minutes including preparation", duration+preparation))
+				return
+			}
+			// Preserve the booked room snapshot. An explicit room change must
+			// use the currently assigned catalog resource.
+			if !sameRoomOrEmpty(item.Room, previousRoom) && !sameRoomOrEmpty(item.Room, catalogRoom) {
+				writeError(w, 409, "course appointment room must match catalog or existing booking")
+				return
+			}
+			if err := validateManualCourseGrid(r.Context(), tx, workingHours, item, start); err != nil {
+				writeError(w, 409, err.Error())
+				return
+			}
 		}
 		var repeatConflict bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM appointments
@@ -1711,20 +1735,33 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Even a manually protected optional session cannot dictate where
+	// mandatory treatments are placed. Preserve it only if the new mandatory
+	// graph admits it; otherwise report a conflict and roll back.
+	protectedExtras := []appointment{}
+	protectedRequired := []appointment{}
+	for _, a := range protectedAppointments {
+		if a.Optional {
+			protectedExtras = append(protectedExtras, a)
+		} else {
+			protectedRequired = append(protectedRequired, a)
+		}
+	}
+	mandatoryOccupied := withoutCourseAppointments(occupied, protectedExtras)
 	var result scheduleResponse
 	switch os.Getenv("CLINIC_COURSE_OPTIMIZER") {
 	case "fast":
-		result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, occupied, absences, nil)
+		result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, nil)
 	case "cp-sat":
-		result, err = createCourseScheduleCP(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, occupied, absences)
+		result, err = createCourseScheduleCP(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
 	default:
-		result, err = createCourseScheduleWithAbsences(windowStart, remainingPlans, procedureMap, settingsValue, occupied, absences)
+		result, err = createCourseScheduleWithAbsences(windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
 	}
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
 	}
-	result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, occupied, absences, result)
+	result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1733,10 +1770,25 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	result.ScheduledCount += protectedCount
 	result.Warnings = warnings
 	result.OptionalRequestedCount = optionalRequested
-	for _, p := range fullPlans {
-		for id, count := range p.OptionalProcedureCounts {
-			result.OptionalScheduledCount += min(count, protectedOptional[p.PatientNumber][id])
+	if result.UnscheduledCount == 0 {
+		for _, p := range fullPlans {
+			for id, count := range p.OptionalProcedureCounts {
+				result.OptionalScheduledCount += min(count, protectedOptional[p.PatientNumber][id])
+			}
 		}
+		// Check protected extras against the completed mandatory graph before
+		// adding any new extras. Never silently delete a manual booking.
+		if len(protectedExtras) > 0 {
+			if err := validateFinalCourse(windowStart, fullPlans, procedureMap, settingsValue, occupied, absences, protectedAppointments, result); err != nil {
+				writeError(w, http.StatusConflict, "protected optional session does not fit new mandatory schedule: "+err.Error())
+				return
+			}
+		}
+	} else {
+		// An incomplete preview contains only mandatory placements; the old
+		// calendar, including its optional bookings, remains untouched.
+		protectedAppointments = protectedRequired
+		occupied = mandatoryOccupied
 	}
 	if result.UnscheduledCount == 0 && result.OptionalScheduledCount < optionalRequested {
 		additional, extraErr := addOptionalCourseSessions(fullPlans, procedureMap, settingsValue, occupied, result.Appointments, protectedMandatorySlots, protectedOptional, absences)

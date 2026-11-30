@@ -22,6 +22,10 @@ const cases = [
   [{status:503, reason:"database unavailable",path:"/v1/appointments",method:"GET"}, "Программа временно недоступна"],
   [{status:200, reason:"invalid response body",path:"/v1/appointments",method:"GET"}, "Не удалось прочитать полученные данные"],
   [{path:"/v1/appointments",method:"GET"}, "Не удалось связаться с программой"],
+  [{status:409, reason:"course appointment duration must match catalog: 40 minutes including preparation",path:"/v1/appointments/1",method:"PUT"}, "Длительность не соответствует каталогу"],
+  [{status:409, reason:"course appointment room must match catalog or existing booking",path:"/v1/appointments/1",method:"PUT"}, "Кабинет не соответствует назначению"],
+  [{status:409, reason:"course appointment start must match calendar time step",path:"/v1/appointments/1",method:"PUT"}, "Начало сеанса не соответствует шагу календаря"],
+  [{status:409, reason:"protected optional session does not fit new mandatory schedule",path:"/v1/schedules/generate",method:"POST"}, "Защищённая дополнительная процедура больше не помещается"],
 ]
 
 for (const [request, title] of cases) {

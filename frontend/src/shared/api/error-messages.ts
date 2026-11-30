@@ -37,6 +37,19 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledD
     if (message.includes("optional session outside mandatory gap")) {
       return {type: "warning", title: "Дополнительная процедура вне свободного окна", description: "Дополнительный сеанс должен оставаться между обязательными процедурами пациента в один день. Перенесите или отмените дополнительный сеанс перед изменением обязательных записей."}
     }
+    if (isAppointment && message.includes("course appointment duration must match catalog")) {
+      const minutes = reason.match(/(\d+) minutes including preparation/i)?.[1]
+      return {type: "warning", title: "Длительность не соответствует каталогу", description: minutes ? `Установите длительность сеанса ${minutes} мин с учётом подготовки. Запись не изменена.` : "Сохраните длительность процедуры с учётом подготовки по каталогу. Запись не изменена."}
+    }
+    if (isAppointment && message.includes("course appointment room must match catalog")) {
+      return {type: "warning", title: "Кабинет не соответствует назначению", description: "Оставьте ранее забронированный кабинет или выберите кабинет этой процедуры из каталога. Запись не изменена."}
+    }
+    if (isAppointment && message.includes("course appointment start must match calendar time step")) {
+      return {type: "warning", title: "Начало сеанса не соответствует шагу календаря", description: "Выберите допустимое время начала по настройкам календаря. Запись не изменена."}
+    }
+    if (message.includes("protected optional session does not fit new mandatory schedule")) {
+      return {type: "warning", title: "Защищённая дополнительная процедура больше не помещается", description: "Новый обязательный график не оставляет подходящего окна для ранее изменённой вручную дополнительной записи. Отмените или перенесите её в календаре и повторите расчёт. Расписание не изменено."}
+    }
     if (message.includes("protected session conflicts with current course assignments")) {
       return {type: "warning", title: "Конфликт с защищённым сеансом", description: "Ранее изменённый вручную сеанс больше не соответствует назначениям, времени или ограничениям курса. Проверьте защищённые записи в календаре. Расписание не изменено."}
     }

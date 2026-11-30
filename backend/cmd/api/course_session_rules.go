@@ -16,6 +16,8 @@ type courseProcedureRule struct {
 	minDays      int
 	weeklyLimit  int
 	prerequisite string
+	highSeverity bool
+	relaxing     bool
 }
 
 type courseSession struct {
@@ -30,9 +32,42 @@ type courseConstraintQuerier interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
+func courseGridAligned(config settings, start time.Time) bool {
+	step := config.TimeStepMinutes
+	if step <= 0 {
+		step = 10
+	}
+	workStart, _ := minutesFromClock(config.dayAt(start).Start)
+	return (start.Hour()*60+start.Minute()-workStart)%step == 0
+}
+
+func validateManualCourseGrid(ctx context.Context, tx pgx.Tx, config settings, item appointment, start time.Time) error {
+	if courseGridAligned(config, start) {
+		return nil
+	}
+	// Like the generated-course validator, allow a contiguous mandatory
+	// chain after a procedure whose duration is not a multiple of the step.
+	if !item.Optional {
+		var followsMandatory bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM appointments a JOIN procedures p ON p.id=a.source_procedure_id
+			WHERE a.id<>$1 AND a.patient_number=$2 AND a.status='scheduled'
+			AND (a.source_plan_date=$3::date OR a.source_plan_date IS NULL)
+			AND NOT a.is_optional AND NOT p.is_optional AND a.start_at::date=$4::timestamp::date AND a.end_at=$4::timestamp)`,
+			item.ID, item.PatientNumber, item.SourcePlanDate, start).Scan(&followsMandatory)
+		if err != nil {
+			return err
+		}
+		if followsMandatory {
+			return nil
+		}
+	}
+	return fmt.Errorf("course appointment start must match calendar time step")
+}
+
 func loadCourseRules(ctx context.Context, db courseConstraintQuerier, courseDate string, patient int) (map[string]courseProcedureRule, error) {
 	rows, err := db.Query(ctx, `SELECT i.procedure_id,p.name,p.min_interval_days,p.default_weekly_count,
-		CASE WHEN d.severity='high' THEN COALESCE(i.prerequisite_procedure_id,'') ELSE '' END
+			CASE WHEN d.severity='high' THEN COALESCE(i.prerequisite_procedure_id,'') ELSE '' END,
+			d.severity='high',p.is_relaxing
 		FROM day_plan_items i
 		JOIN day_plan_patients d ON d.schedule_date=i.schedule_date AND d.patient_number=i.patient_number
 		JOIN procedures p ON p.id=i.procedure_id
@@ -45,7 +80,7 @@ func loadCourseRules(ctx context.Context, db courseConstraintQuerier, courseDate
 	for rows.Next() {
 		var id string
 		var rule courseProcedureRule
-		if err := rows.Scan(&id, &rule.name, &rule.minDays, &rule.weeklyLimit, &rule.prerequisite); err != nil {
+		if err := rows.Scan(&id, &rule.name, &rule.minDays, &rule.weeklyLimit, &rule.prerequisite, &rule.highSeverity, &rule.relaxing); err != nil {
 			return nil, err
 		}
 		rules[id] = rule
@@ -170,6 +205,19 @@ func validateCourseSessions(patient int, rules map[string]courseProcedureRule, s
 		}
 		if !matched {
 			return fmt.Errorf("patient %d: %q requires a separate earlier %q session on the same day", patient, rules[target.procedureID].name, rules[prerequisiteID].name)
+		}
+	}
+	// High-severity daily ordering also applies without an explicit pair.
+	// Use this same rule for manual edits, absences and generated schedules.
+	for _, a := range sessions {
+		rule := rules[a.procedureID]
+		if !rule.highSeverity || !rule.relaxing {
+			continue
+		}
+		for _, b := range sessions {
+			if other, ok := rules[b.procedureID]; ok && !other.relaxing && sameCalendarDate(a.start, b.start) && b.start.Before(a.end) {
+				return fmt.Errorf("patient %d: relaxing procedure %q must precede %q on %s", patient, rule.name, other.name, a.start.Format("2006-01-02"))
+			}
 		}
 	}
 	return nil
