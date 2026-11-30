@@ -29,9 +29,22 @@ export const verifyScheduleFeedback = async (browser, base) => {
   })
   try {
     await page.goto(`${base}/schedule/patients?date=${courseDate}`)
-    const panel = page.getByRole("dialog")
+    const panel = page.locator('[data-slot="sheet-content"]')
+    const trigger = page.getByRole("button", {name: /Проверить предупреждения/})
     const run = async () => {
       await page.getByRole("button", {name: "Составить курс процедур"}).click()
+      const notice = page.locator('[data-slot="toast"]').filter({hasText: /Подробности — в «Проверить предупреждения»/})
+      await notice.waitFor()
+      assert.equal(await panel.count(), 0)
+      assert.ok((await notice.innerText()).length < 240, "Toast should be brief")
+      assert.equal(await notice.locator("article").count(), 0)
+      if (mode === "large") {
+        assert.match(await notice.innerText(), /Не размещено обязательных сеансов: 27/)
+        assert.equal((await trigger.innerText()).replace(/\s+/g, " "), "Проверить предупреждения 29")
+      }
+      assert.match(await trigger.getAttribute("class"), /bg-amber-50/)
+      await notice.locator('button[aria-label="Закрыть уведомление"]').click()
+      await trigger.click()
       await panel.waitFor()
     }
     const close = async () => {
@@ -59,7 +72,7 @@ export const verifyScheduleFeedback = async (browser, base) => {
     const dark = await panel.evaluate(el => getComputedStyle(el).backgroundColor)
     assert.notEqual(dark, light, "Panel must use theme tokens")
     await close()
-    await page.getByRole("button", {name: /Результат расчёта/}).click()
+    await trigger.click()
     await panel.getByRole("heading", {name: "Не найден полный график"}).waitFor()
     await close()
     mode = "small"

@@ -1,7 +1,7 @@
 import {Button} from "@/shared/ui/shadcn/button"
 import {Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle} from "@/shared/ui/shadcn/sheet"
 import {Cancel01StrokeRoundedIcon} from "@/shared/lib/icons"
-import type {GenerationFeedback} from "../model/generation-feedback"
+import {countScheduleIssues, type GenerationFeedback} from "../model/generation-feedback"
 import {ScheduleResultDetails} from "./schedule-result-details"
 import {ScheduleIssueGroups} from "./schedule-issue-groups"
 
@@ -17,9 +17,19 @@ type ScheduleWarningsPanelProps = {
 }
 
 export const ScheduleWarningsPanel = (props: ScheduleWarningsPanelProps) => {
-  const {report, stale, blocked, open, busy, validationWarnings, onOpenChangeAction, onConfirmAction} = props
+  const {
+    report,
+    stale,
+    blocked,
+    open,
+    busy,
+    validationWarnings,
+    onOpenChangeAction,
+    onConfirmAction,
+  } = props
   const currentReport = stale ? undefined : report
   const warnings = [...new Set([...validationWarnings, ...(currentReport?.warnings ?? [])])]
+  const issueCount = countScheduleIssues(currentReport, warnings)
   const canConfirm = currentReport?.kind === "confirmation" && !validationWarnings.length && !blocked
   const title = currentReport?.title ?? (stale ? "Результат расчёта устарел" : "Проверьте назначения пациентов")
   const description = currentReport?.description ?? (stale
@@ -27,15 +37,13 @@ export const ScheduleWarningsPanel = (props: ScheduleWarningsPanelProps) => {
     : "Исправьте перечисленные пункты перед расчётом.")
   if (!report && !warnings.length && !open) return null
   return <>
-    <Button type="button" variant="outline" className="min-w-0 shrink-0 text-foreground" onClick={() => onOpenChangeAction(true)}>
-      {report ? "Результат расчёта" : "Проверить назначения"}
-      {!stale && currentReport?.result?.unscheduledCount ? <span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{currentReport.result.unscheduledCount}</span>
-        : warnings.length > 0 && <span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{warnings.length}</span>}
+    <Button type="button" variant="outline" className={issueCount > 0 ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100" : "text-foreground"} onClick={() => onOpenChangeAction(true)}>
+      Проверить предупреждения <span className={`ml-1 rounded-full px-2 py-0.5 text-xs tabular-nums ${issueCount > 0 ? "bg-amber-200" : "bg-muted"}`}>{issueCount}</span>
     </Button>
     <Sheet open={open} onOpenChange={onOpenChangeAction}>
       <SheetContent showCloseButton={false} className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
         <SheetHeader className="border-b pr-14">
-          <p className="text-xs font-medium text-muted-foreground">Проверка расписания</p>
+          <p className="text-xs font-medium text-muted-foreground">Проверка расписания · замечаний: {issueCount}</p>
           <SheetTitle className="text-lg">{title}</SheetTitle>
           <SheetDescription>{description}</SheetDescription>
           <Button aria-label="Закрыть панель" className="absolute top-3 right-3" onClick={() => onOpenChangeAction(false)} size="icon-sm" type="button" variant="ghost"><Cancel01StrokeRoundedIcon aria-hidden="true"/></Button>

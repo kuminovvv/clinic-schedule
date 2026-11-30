@@ -9,6 +9,8 @@ import {chromium} from "playwright"
 import {courseDate, startCourseFixture} from "./course-notification-fixture.mjs"
 import {verifyCalendarCourseLink} from "./check-calendar-course-link.mjs"
 import {verifyScheduleFeedback} from "./check-schedule-feedback.mjs"
+import {verifyFrequencyToast} from "./check-frequency-toast.mjs"
+import {verifyGenerationGuards} from "./check-generation-guards.mjs"
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 const docker = (...args) => execFileSync("docker", args, {encoding: "utf8"}).trim()
@@ -76,7 +78,15 @@ const verify = async (browser, base, mode) => {
       await page.waitForURL(url => url.pathname === "/")
       assert.deepEqual(requests, ["preview", "save"])
     } else {
-      const panel = page.getByRole("dialog")
+      const notice = page.locator('[data-slot="toast"][data-type="constraint"]').filter({hasText: /Не найден полный график|Полный график невозможен|Проверьте ограничения курса/})
+      await notice.waitFor()
+      assert.match(await notice.innerText(), /Подробности — в «Проверить предупреждения»/)
+      const panel = page.locator('[data-slot="sheet-content"]')
+      assert.equal(await panel.count(), 0, "Sidebar must not open automatically")
+      const trigger = page.getByRole("button", {name: "Проверить предупреждения 1", exact: true})
+      assert.match(await trigger.getAttribute("class"), /bg-amber-50/)
+      await notice.locator('button[aria-label="Закрыть уведомление"]').click()
+      await trigger.click()
       await panel.waitFor()
       const message = await panel.innerText()
       assert.deepEqual(requests, ["preview"])
@@ -98,7 +108,7 @@ const verify = async (browser, base, mode) => {
           await panel.getByRole("button", {name: "Вернуться к назначениям"}).click()
           await panel.waitFor({state: "hidden"})
           await page.getByRole("spinbutton", {name: "Количество сеансов: Массаж"}).fill("3")
-          await page.getByRole("button", {name: /Результат расчёта/}).click()
+          await page.getByRole("button", {name: "Проверить предупреждения 0", exact: true}).click()
           await panel.getByText("Результат расчёта устарел", {exact: true}).waitFor()
           assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
           assert.deepEqual(requests, ["preview"])
@@ -198,7 +208,9 @@ try {
     ...(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {})})
   try {
     await verifyCalendarCourseLink(browser, base)
+    await verifyFrequencyToast(browser, base)
     await verifyScheduleFeedback(browser, base)
+    await verifyGenerationGuards(browser, base)
     for (const mode of ["success", "exhausted", "infeasible", "confirmation", "stale"]) {
       await verify(browser, base, mode)
     }

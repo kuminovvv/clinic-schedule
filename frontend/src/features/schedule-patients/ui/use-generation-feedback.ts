@@ -1,20 +1,20 @@
 import {useState} from "react"
 import {BackendRequestError, sendBackendRequest} from "@/shared/api/backend-client"
 import {explainApiError} from "@/shared/api/error-messages"
-import {readCount, readUnscheduledDetails, readWarnings, type SchedulePreview} from "@/shared/api/schedule-feedback"
+import {parseSchedulePreview, type SchedulePreview} from "@/shared/api/schedule-feedback"
 import {notify} from "@/shared/lib/notifications"
-import {incompleteFeedback, type GenerationFeedback, type VersionedFeedback} from "../model/generation-feedback"
+import {incompleteFeedback, warningDetailsHint, type GenerationFeedback, type VersionedFeedback} from "../model/generation-feedback"
 
 const path = "/v1/schedules/generate"
+const resultNoticeId = "schedule-generation-result"
 
 export const requestSchedule = async (date: string, preview: boolean): Promise<SchedulePreview> => {
-  const result = await sendBackendRequest<SchedulePreview>(path, "POST", {date, ...(preview ? {preview: true} : {})}, {notifyOnError: false})
-  if (!result || readCount(result.scheduledCount) === undefined || readCount(result.unscheduledCount) === undefined ||
-      (result.searchStatus === "complete" && result.unscheduledCount > 0) ||
-      ((result.searchStatus === "search_exhausted" || result.searchStatus === "infeasible") && result.unscheduledCount === 0)) {
+  const response = await sendBackendRequest<unknown>(path, "POST", {date, ...(preview ? {preview: true} : {})}, {notifyOnError: false})
+  const result = parseSchedulePreview(response)
+  if (!result) {
     throw new BackendRequestError(200, "invalid response body", path)
   }
-  return {...result, unscheduledDetails: readUnscheduledDetails(result.unscheduledDetails), warnings: readWarnings(result.warnings)}
+  return result
 }
 
 export const notifyGenerationResult = (result: SchedulePreview) => {
@@ -23,21 +23,29 @@ export const notifyGenerationResult = (result: SchedulePreview) => {
   notify.success("Расписание успешно составлено", mandatory + optional)
 }
 
-export const useGenerationFeedback = (courseVersion: string, optionalIds: string[]) => {
+export const useGenerationFeedback = (courseVersion: number, optionalIds: string[]) => {
   const [notice, setNotice] = useState<VersionedFeedback | null>(null)
   const [open, setOpen] = useState(false)
   const stale = notice !== null && notice.version !== courseVersion
   const present = (report: GenerationFeedback, version = courseVersion) => {
     setNotice({version, report})
-    setOpen(true)
+    if (report.kind === "incomplete") {
+      notify.replace(resultNoticeId, "constraint", report.title, `Не размещено обязательных сеансов: ${report.result?.unscheduledCount ?? 0}. Расписание не сохранено.\n${warningDetailsHint}`)
+    } else if (report.kind === "confirmation") {
+      notify.replace(resultNoticeId, "constraint", report.title, `Есть предупреждения: ${report.warnings.length}. Требуется подтверждение.\n${warningDetailsHint}`)
+    } else if (report.kind === "error") {
+      notify.replace(resultNoticeId, "error", report.title, warningDetailsHint)
+    } else {
+      notify.replace(resultNoticeId, "constraint", report.title, `Исправьте назначения перед расчётом.\n${warningDetailsHint}`)
+    }
   }
-  const clear = () => { setNotice(null); setOpen(false) }
-  const presentIncomplete = (result: SchedulePreview | NonNullable<BackendRequestError["scheduleReport"]>, version: string) => {
+  const clear = () => { setNotice(null); setOpen(false); notify.dismiss(resultNoticeId) }
+  const presentIncomplete = (result: SchedulePreview | NonNullable<BackendRequestError["scheduleReport"]>, version: number) => {
     // Older servers included optional rows in the mandatory remainder.
     const unscheduledDetails = (result.unscheduledDetails ?? []).filter(item => !item.procedureId || !optionalIds.includes(item.procedureId))
     present(incompleteFeedback({...result, unscheduledDetails}), version)
   }
-  const presentError = (error: unknown, version: string, phase: "preview" | "save") => {
+  const presentError = (error: unknown, version: number, phase: "preview" | "save") => {
     if (error instanceof BackendRequestError && error.status === 422 && error.scheduleReport && error.unscheduledCount > 0) {
       presentIncomplete(error.scheduleReport, version)
       return

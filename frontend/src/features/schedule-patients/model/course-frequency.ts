@@ -41,6 +41,12 @@ export const frequencyProblem = (
   return requested > maximum ? {maximum, minimumDays: minimumDaysForSessions(procedure, requested)} : null
 }
 
+const quantity = (count: number, forms: [string, string, string]): string => {
+  const last = count % 10
+  const form = count % 100 >= 11 && count % 100 <= 14 ? 2 : last === 1 ? 0 : last >= 2 && last <= 4 ? 1 : 2
+  return `${count} ${forms[form]}`
+}
+
 export const frequencyAdvice = (
   procedure: Procedure, requested: number, stayDays: number,
 ): string | null => {
@@ -48,6 +54,6 @@ export const frequencyAdvice = (
   if (!issue) return null
   const recommended = issue.minimumDays === null
     ? "Такое количество не поместится даже в пределах 365 дней."
-    : `Для ${requested} сеансов нужно минимум ${issue.minimumDays} дней без учёта выходных и занятости.`
-  return `Правила каталога: ${frequencyRuleLabel(procedure)}. За ${stayDays} дней можно провести максимум ${issue.maximum} сеансов. ${recommended}`
+    : `Минимальный срок: ${quantity(issue.minimumDays, ["день", "дня", "дней"])} (без учёта выходных и занятости).`
+  return `Назначено: ${quantity(requested, ["сеанс", "сеанса", "сеансов"])}.\nМаксимум за ${quantity(stayDays, ["день", "дня", "дней"])}: ${quantity(issue.maximum, ["сеанс", "сеанса", "сеансов"])}.\n${recommended}\n\nПравила: ${frequencyRuleLabel(procedure)}.`
 }

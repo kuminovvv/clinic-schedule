@@ -5,6 +5,8 @@ import {BackendRequestError} from "@/shared/api/backend-client"
 import {notify} from "@/shared/lib/notifications"
 import type {PatientPlan} from "../model/types"
 import {notifyGenerationResult, requestSchedule, useGenerationFeedback} from "./use-generation-feedback"
+import {shortPlanIssue} from "../model/generation-feedback"
+import {useCourseVersion} from "./use-course-version"
 
 type UseScheduleGenerationProps = {
   plans: PatientPlan[]
@@ -37,22 +39,18 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     planSaveQueue, planSaveTimerRef, lastSavedPlan, savePlanDraft,
   } = props
   const savedProcedures = procedureDrafts.map((procedure) => ({...procedure, name: procedure.name.trim()}))
-  const courseVersion = JSON.stringify({dateKey, plans, procedureDrafts: savedProcedures})
-  const currentCourseKeyRef = useRef(courseVersion)
+  const {version: courseVersion, currentVersion} = useCourseVersion(JSON.stringify({dateKey, plans, procedureDrafts: savedProcedures}))
   const activeRef = useRef(false)
   const mountedRef = useRef(false)
   const feedback = useGenerationFeedback(courseVersion, procedureDrafts.filter(item => item.isOptional).map(item => item.id))
 
   useEffect(() => {
-    currentCourseKeyRef.current = courseVersion
-  }, [courseVersion])
-  useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
 
-  const current = (version: string) => mountedRef.current && currentCourseKeyRef.current === version && !planConflictRef.current
-  const finishGeneration = async (version: string) => {
+  const current = (version: number) => mountedRef.current && currentVersion.current === version && !planConflictRef.current
+  const finishGeneration = async (version: number) => {
     if (!current(version)) return
     try {
       const result = await requestSchedule(dateKey, false)
@@ -88,7 +86,7 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     }
     if (planConflictRef.current) return false
     if (planIssue) {
-      notify.constraint("Сначала завершите назначение", planIssue)
+      notify.constraint("Сначала завершите назначение", shortPlanIssue(planIssue))
       return false
     }
     try {

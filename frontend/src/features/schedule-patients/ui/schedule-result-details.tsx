@@ -1,11 +1,18 @@
 import type {ScheduleReport} from "@/shared/api/schedule-feedback"
 import {groupUnscheduledDetails} from "../model/generation-feedback"
+import {SchedulePatientRemainder} from "./schedule-patient-remainder"
 
 type ScheduleResultDetailsProps = {result: ScheduleReport}
 
 export const ScheduleResultDetails = (props: ScheduleResultDetailsProps) => {
   const {result} = props
-  const {scheduledCount, unscheduledCount, optionalRequestedCount, optionalScheduledCount, optionalSkippedCount} = result
+  const {
+    scheduledCount,
+    unscheduledCount,
+    optionalRequestedCount,
+    optionalScheduledCount,
+    optionalSkippedCount,
+  } = result
   const groups = groupUnscheduledDetails(result.unscheduledDetails ?? [])
   const detailedCount = groups.reduce((sum, group) => sum + group.missingCount, 0)
   return <section aria-label="Итог расчёта" className="space-y-4">
@@ -27,19 +34,7 @@ export const ScheduleResultDetails = (props: ScheduleResultDetailsProps) => {
     {unscheduledCount > 0 && <section aria-label="Неразмещённые обязательные процедуры" className="space-y-2">
       <h3 className="font-medium text-foreground">Неразмещённые процедуры {groups.length > 0 && `· пациентов: ${groups.length}`}</h3>
       {detailedCount !== unscheduledCount && <p className="text-sm text-muted-foreground">Подробности получены не для всех сеансов или не совпадают с итогом. Ориентируйтесь на общий счётчик.</p>}
-      {groups.map(group => <details className="rounded-lg border" key={group.patientNumber}>
-        <summary className="cursor-pointer rounded-lg px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-          Пациент {group.patientNumber} · не размещено {group.missingCount}
-        </summary>
-        <div className="space-y-3 border-t p-3">
-          {group.items.map((item, index) => <article className="space-y-1 text-sm" key={`${item.procedureId ?? item.procedureName}-${index}`}>
-            <h4 className="font-medium text-foreground">{item.procedureName}</h4>
-            <p className="text-muted-foreground">Назначено {item.requestedCount} · размещено {item.requestedCount - item.missingCount} · <strong className="text-foreground">не размещено {item.missingCount}</strong></p>
-            <p className="text-foreground">{item.reasonCode === "capacity" ? "Результат поиска: " : "Ограничение: "}{item.reason || "Точная причина не установлена."}</p>
-            {item.recommendation && <p className="text-muted-foreground">Что проверить: {item.recommendation}</p>}
-          </article>)}
-        </div>
-      </details>)}
+      {groups.map(group => <SchedulePatientRemainder key={group.patientNumber} patientNumber={group.patientNumber} items={group.items} missingCount={group.missingCount}/>)}
       <p className="text-xs text-muted-foreground">Медицинские назначения, длительность и частоту процедур изменяйте только после согласования.</p>
     </section>}
   </section>

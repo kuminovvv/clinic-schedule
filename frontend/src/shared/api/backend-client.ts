@@ -1,6 +1,6 @@
 import {explainApiError} from "@/shared/api/error-messages"
 import {notify} from "@/shared/lib/notifications"
-import {readCount, readUnscheduledDetails, readWarnings, type ScheduleReport, type UnscheduledDetail} from "@/shared/api/schedule-feedback"
+import {isRecord, readCount, readSearchStatus, readUnscheduledDetails, readWarnings, type ScheduleReport, type UnscheduledDetail} from "@/shared/api/schedule-feedback"
 
 type RequestMethod = "GET" | "POST" | "PUT" | "DELETE"
 type RequestOptions = {headers?: Record<string, string>; onResponse?: (response: Response) => void; notifyOnError?: boolean}
@@ -23,9 +23,10 @@ export class BackendRequestError extends Error {
 
 const getErrorDetails = async (response: Response) => {
   try {
-    const content = await response.json() as Record<string, unknown>
+    const content: unknown = await response.json()
+    if (!isRecord(content)) return {reason: "", details: [], count: 0}
     const details = readUnscheduledDetails(content.unscheduledDetails)
-    const searchStatus: BackendRequestError["searchStatus"] = content.searchStatus === "complete" || content.searchStatus === "infeasible" || content.searchStatus === "search_exhausted" ? content.searchStatus : undefined
+    const searchStatus = readSearchStatus(content.searchStatus)
     const count = readCount(content.unscheduledCount) ?? 0
     const infeasibilityProof = typeof content.infeasibilityProof === "string" ? content.infeasibilityProof : undefined
     const report: ScheduleReport = {searchStatus, infeasibilityProof, unscheduledCount: count, unscheduledDetails: details,

@@ -161,10 +161,10 @@ export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure
           })
           .join(", ")
         const details = frequencyAdvice(relaxing, count, plan.stayDays)
-        issues.push(`${label}: назначено ${targets}. Для подготовки нужно ${count} сеансов «${relaxing.name}», но их нельзя разместить. ${details ?? ""} Увеличьте срок в «Датах поступления и выезда» или сократите сложные сеансы. Изменение правил каталога согласуйте с врачом.`)
+        issues.push(`${label}: не хватает времени для подготовки «${relaxing.name}».\nСвязанные процедуры: ${targets}.\n\n${details ?? ""}\n\nЧто делать: увеличьте срок лечения или согласуйте уменьшение количества сложных сеансов. Изменение правил каталога согласуйте с врачом.`)
       }
       if (assigned < count) {
-        issues.push(`${label}: системе нужно ${count} подготовительных сеансов «${relaxing.name}», но пока назначено ${assigned}. Измените количество сложных сеансов или даты лечения. Подготовка пересчитается сама.`)
+        issues.push(`${label}: недостаточно сеансов подготовки «${relaxing.name}».\n\nТребуется: ${count}.\nНазначено: ${assigned}.\n\nЧто делать: проверьте даты лечения или согласуйте количество сложных сеансов. Подготовка пересчитается автоматически.`)
       }
     }
     for (const id of plan.procedureIds) {
@@ -174,7 +174,7 @@ export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure
       const count = plan.procedureCounts[id] ?? 0
       const advice = frequencyAdvice(procedure, count, plan.stayDays)
       if (advice) {
-        issues.push(`${label}: «${procedure.name}» — запрошено ${count} сеансов, но такой курс нарушает правила частоты. ${advice} Уменьшите количество сеансов или увеличьте даты лечения. Изменять правила каталога можно только после согласования с врачом.`)
+        issues.push(`${label}: «${procedure.name}»\n\n${advice}\n\nЧто делать: увеличьте срок лечения или согласуйте уменьшение количества сеансов. Правила каталога меняйте только по согласованию с врачом.`)
       }
     }
   }

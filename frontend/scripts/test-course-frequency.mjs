@@ -37,3 +37,10 @@ test("impossible course length is described rather than silently accepted", () =
   assert.match(frequencyAdvice(rule(2, 7), 365, 365), /даже в пределах 365 дней/)
   assert.equal(frequencyAdvice(rule(1, 7), 5, 7), null)
 })
+
+test("frequency notice separates the prescribed count, limit, minimum days and rules", () => {
+  const message = frequencyAdvice(rule(1, 3), 10, 21)
+  assert.match(message, /^Назначено: 10 сеансов\.\nМаксимум за 21 день: 9 сеансов\.\nМинимальный срок: 22 дня/)
+  assert.match(message, /без учёта выходных и занятости/)
+  assert.match(message, /\n\nПравила: не более одного сеанса в день; не более 3 за любые 7 дней/)
+})
