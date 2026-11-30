@@ -23,6 +23,7 @@ services:
       LISTEN_ADDR: 0.0.0.0:8080
       TZ: Asia/Omsk
       CLINIC_TIMEZONE: Asia/Omsk
+      CLINIC_COURSE_OPTIMIZER: fast
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

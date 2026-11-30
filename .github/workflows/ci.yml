@@ -41,6 +41,11 @@ jobs:
           done
       - run: go test -count=1 ./...
         working-directory: backend
+      - name: Run tests with production optimizer
+        run: go test -count=1 ./...
+        working-directory: backend
+        env:
+          CLINIC_COURSE_OPTIMIZER: fast
 
   frontend:
     runs-on: ubuntu-latest
@@ -63,13 +68,21 @@ jobs:
         working-directory: frontend
       - run: pnpm exec tsc --noEmit
         working-directory: frontend
+      - run: node --experimental-strip-types scripts/check-error-messages.mjs
+        working-directory: frontend
       - run: pnpm run build
+        working-directory: frontend
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: frontend
+      - run: pnpm run test:course-notifications
         working-directory: frontend
 
   containers:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check rollback compatibility guard
+        run: bash deploy/scripts/check-rollback.sh
       - uses: docker/setup-buildx-action@v3
       - name: Validate production Docker Compose
         run: docker compose --env-file .env.production.example -f docker-compose.prod.yml config --quiet

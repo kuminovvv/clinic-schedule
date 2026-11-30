@@ -6,11 +6,9 @@ import type {Procedure} from "@/entities/procedure"
 import {BackendRequestError, sendBackendRequest} from "@/shared/api/backend-client"
 import {notify} from "@/shared/lib/notifications"
 import type {PatientPlan} from "../model/types"
+import {catalogKey, hasIncompatiblePatientRole, hasProcedureLinks, removeProcedureFromPlan, validateProcedureCatalog} from "../model/procedure-catalog-rules"
 
 const CATALOG_UPDATE_KEY = "clinic:procedure-catalog-updated"
-const catalogKey = (items: Procedure[]) => JSON.stringify(items.map((item) => [item.id, item.name, item.durationMinutes,
-  item.preparationMinutes, item.isRelaxing, item.minIntervalDays, item.defaultWeeklyCount, item.defaultSessionCount,
-  item.defaultPrerequisiteId, item.room]))
 
 export const useProcedureCatalog = (initialProcedures: Procedure[], initialRevision: number, plans: PatientPlan[], setPlans: Dispatch<SetStateAction<PatientPlan[]>>) => {
   const router = useRouter()
@@ -137,36 +135,25 @@ export const useProcedureCatalog = (initialProcedures: Procedure[], initialRevis
     }
   }, [router, flushProcedureSaves])
   const updateProcedure = (id: string, changes: Partial<Procedure>) => {
+    if (changes.isRelaxing !== undefined && hasIncompatiblePatientRole(plans, id, changes.isRelaxing)) {
+      notify.warning("Процедура участвует в обязательной подготовке", "Сначала измените список допустимых расслабляющих процедур в назначениях пациента.")
+      return
+    }
+    if (changes.isOptional && hasProcedureLinks(procedureDraftsRef.current, plans, id)) {
+      notify.warning("Процедура участвует в обязательной подготовке", "Сначала согласуйте изменение обязательной связи.")
+      return
+    }
     if (changes.isRelaxing === false && procedureDraftsRef.current.some((procedure) => procedure.defaultPrerequisiteId === id)) {
       notify.warning("Расслабляющая процедура используется", "Сначала измените связанные процедуры в каталоге, затем снимите признак расслабляющей.")
       return
     }
-    if (changes.defaultPrerequisiteId && !procedureDraftsRef.current.some((procedure) => procedure.id === changes.defaultPrerequisiteId && procedure.isRelaxing)) {
+    if (changes.defaultPrerequisiteId && !procedureDraftsRef.current.some((procedure) => procedure.id === changes.defaultPrerequisiteId && procedure.isRelaxing && !procedure.isOptional)) {
       notify.warning("Выберите расслабляющую процедуру", "Сначала отметьте подготовительную процедуру как расслабляющую.")
       return
     }
     persistProcedureDrafts(procedureDraftsRef.current.map((procedure) => procedure.id === id
       ? {...procedure, ...changes, defaultPrerequisiteId: changes.isRelaxing ? "" : changes.defaultPrerequisiteId ?? procedure.defaultPrerequisiteId}
       : procedure))
-    if (changes.isRelaxing === undefined) return
-    const hasAffectedLinks = plans.some((plan) =>
-      Object.entries(plan.procedurePrerequisites ?? {}).some(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId === id : prerequisiteId === id,
-      ) || Object.entries(plan.procedurePrerequisiteOverrides ?? {}).some(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId === id : prerequisiteId === id,
-      ),
-    )
-    if (!hasAffectedLinks) return
-    setPlans((all) => all.map((plan) => ({
-      ...plan,
-      procedurePrerequisites: Object.fromEntries(Object.entries(plan.procedurePrerequisites ?? {}).filter(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId !== id : prerequisiteId !== id,
-      )),
-      procedurePrerequisiteOverrides: Object.fromEntries(Object.entries(plan.procedurePrerequisiteOverrides ?? {}).filter(([targetId, prerequisiteId]) =>
-        changes.isRelaxing ? targetId !== id : prerequisiteId !== id,
-      )),
-    })))
-    notify.warning("Связь процедур обновлена", "Изменение типа процедуры убрало несовместимую связку из курсов пациентов.")
   }
   const addProcedure = () => persistProcedureDrafts([
     ...procedureDraftsRef.current,
@@ -203,13 +190,7 @@ export const useProcedureCatalog = (initialProcedures: Procedure[], initialRevis
             if (Number.isSafeInteger(revision)) catalogRevisionRef.current = revision
           },
         })
-        setPlans((all) => all.map((plan) => ({
-          ...plan,
-          procedureIds: plan.procedureIds.filter((procedureId) => procedureId !== id),
-          procedureCounts: Object.fromEntries(Object.entries(plan.procedureCounts).filter(([procedureId]) => procedureId !== id)),
-          procedurePrerequisites: Object.fromEntries(Object.entries(plan.procedurePrerequisites ?? {}).filter(([targetId, prerequisiteId]) => targetId !== id && prerequisiteId !== id)),
-          procedurePrerequisiteOverrides: Object.fromEntries(Object.entries(plan.procedurePrerequisiteOverrides ?? {}).filter(([targetId, prerequisiteId]) => targetId !== id && prerequisiteId !== id)),
-        })))
+        setPlans((all) => all.map((plan) => removeProcedureFromPlan(plan, id)))
         reportSaved()
         if (removalVersion === procedureDraftVersion.current && !pendingSnapshot.current) {
           hasUnsavedChanges.current = false
@@ -233,16 +214,7 @@ export const useProcedureCatalog = (initialProcedures: Procedure[], initialRevis
       }
     })
   }
-  const validProcedures = procedureDrafts.every((procedure) =>
-    procedure.name.trim() && Number.isInteger(procedure.durationMinutes) && procedure.durationMinutes >= 1 && procedure.durationMinutes <= 420 &&
-    Number.isInteger(procedure.preparationMinutes) && procedure.preparationMinutes >= 0 && procedure.durationMinutes + procedure.preparationMinutes <= 420 &&
-    Number.isInteger(procedure.minIntervalDays) && procedure.minIntervalDays >= 1 && procedure.minIntervalDays <= 365 &&
-    Number.isInteger(procedure.defaultWeeklyCount) && procedure.defaultWeeklyCount >= 1 && procedure.defaultWeeklyCount <= 7 &&
-    Number.isInteger(procedure.defaultSessionCount) && procedure.defaultSessionCount >= 1 && procedure.defaultSessionCount <= 365 &&
-    (!procedure.defaultPrerequisiteId || !procedure.isRelaxing &&
-      procedureDrafts.some((candidate) => candidate.id === procedure.defaultPrerequisiteId && candidate.isRelaxing)) &&
-    (procedure.room === undefined || procedure.room.trim().length <= 80),
-  )
+  const validProcedures = validateProcedureCatalog(procedureDrafts)
   const retryProcedureSave = () => {
     if (catalogConflict) return
     if (!validProcedures) {
@@ -251,14 +223,13 @@ export const useProcedureCatalog = (initialProcedures: Procedure[], initialRevis
     }
     persistProcedureDrafts(procedureDraftsRef.current, true)
   }
-  const saveProcedureDrafts = async (nextProcedures: Procedure[]) => {
+  const saveProcedureDrafts = (nextProcedures: Procedure[]) => {
     persistProcedureDrafts(nextProcedures, true)
     return flushProcedureSaves()
   }
   useEffect(() => {
     if (!validProcedures) notify.warning("Проверьте параметры процедур", "Длительность: 1–420 мин, перерыв: 0–364 дня, максимум в неделю: 1–7, сеансов по умолчанию: 1–365, кабинет: не более 80 символов.")
   }, [validProcedures])
-
   return {procedureDrafts, setProcedureDraftsWithVersion, procedureSaveQueue, procedureSaveFailed, procedureSaveError, procedureSaving, catalogConflict,
     validProcedures, updateProcedure, addProcedure, removeProcedure, flushProcedureSaves, retryProcedureSave, saveProcedureDrafts}
 }

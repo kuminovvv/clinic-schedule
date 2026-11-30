@@ -32,6 +32,7 @@ type appointment struct {
 	ProcedureID        string `json:"procedureId,omitempty"`
 	SourcePlanDate     string `json:"sourcePlanDate,omitempty"`
 	Room               string `json:"room,omitempty"`
+	Optional           bool   `json:"optional,omitempty"`
 }
 
 type procedure struct {
@@ -45,6 +46,7 @@ type procedure struct {
 	DefaultWeeklyCount    int    `json:"defaultWeeklyCount"`
 	DefaultSessionCount   int    `json:"defaultSessionCount,omitempty"`
 	DefaultPrerequisiteID string `json:"defaultPrerequisiteId"`
+	IsOptional            bool   `json:"isOptional"`
 	Room                  string `json:"room,omitempty"`
 }
 
@@ -62,17 +64,19 @@ type scheduleTask struct {
 }
 
 type patientPlan struct {
-	PatientNumber                  int                `json:"patientNumber"`
-	Severity                       string             `json:"severity"`
-	ProcedureIDs                   []string           `json:"procedureIds"`
-	ArrivalDate                    string             `json:"arrivalDate,omitempty"`
-	DepartureDate                  string             `json:"departureDate,omitempty"`
-	StayDays                       int                `json:"stayDays"`
-	StartOffset                    int                `json:"startOffset,omitempty"`
-	CourseKey                      string             `json:"-"`
-	ProcedureCounts                map[string]int     `json:"procedureCounts"`
-	ProcedurePrerequisites         map[string]string  `json:"procedurePrerequisites,omitempty"`
-	ProcedurePrerequisiteOverrides map[string]*string `json:"procedurePrerequisiteOverrides,omitempty"`
+	PatientNumber                     int                 `json:"patientNumber"`
+	Severity                          string              `json:"severity"`
+	ProcedureIDs                      []string            `json:"procedureIds"`
+	ArrivalDate                       string              `json:"arrivalDate,omitempty"`
+	DepartureDate                     string              `json:"departureDate,omitempty"`
+	StayDays                          int                 `json:"stayDays"`
+	StartOffset                       int                 `json:"startOffset,omitempty"`
+	CourseKey                         string              `json:"-"`
+	ProcedureCounts                   map[string]int      `json:"procedureCounts"`
+	OptionalProcedureCounts           map[string]int      `json:"-"` // Derived only for the optional placement pass.
+	ProcedurePrerequisites            map[string]string   `json:"procedurePrerequisites,omitempty"`
+	ProcedurePrerequisiteOverrides    map[string]*string  `json:"procedurePrerequisiteOverrides,omitempty"`
+	ProcedurePrerequisiteAlternatives map[string][]string `json:"procedurePrerequisiteAlternatives,omitempty"`
 }
 
 type dayPlan struct {
@@ -88,12 +92,17 @@ type scheduleRequest struct {
 }
 
 type scheduleResponse struct {
-	Appointments        []appointment          `json:"appointments"`
-	ScheduledCount      int                    `json:"scheduledCount"`
-	UnscheduledCount    int                    `json:"unscheduledCount"`
-	UnscheduledPatients []int                  `json:"unscheduledPatientNumbers"`
-	UnscheduledDetails  []unscheduledProcedure `json:"unscheduledDetails"`
-	Warnings            []string               `json:"warnings"`
+	SearchStatus           string                 `json:"searchStatus,omitempty"`
+	InfeasibilityProof     string                 `json:"infeasibilityProof,omitempty"`
+	Appointments           []appointment          `json:"appointments"`
+	ScheduledCount         int                    `json:"scheduledCount"`
+	UnscheduledCount       int                    `json:"unscheduledCount"`
+	UnscheduledPatients    []int                  `json:"unscheduledPatientNumbers"`
+	UnscheduledDetails     []unscheduledProcedure `json:"unscheduledDetails"`
+	Warnings               []string               `json:"warnings"`
+	OptionalRequestedCount int                    `json:"optionalRequestedCount"`
+	OptionalScheduledCount int                    `json:"optionalScheduledCount"`
+	OptionalSkippedCount   int                    `json:"optionalSkippedCount"`
 }
 
 type unscheduledProcedure struct {
@@ -318,7 +327,7 @@ func (s *server) listAppointments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "to must be after from, within 32 days")
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT id, title, to_char(start_at, 'YYYY-MM-DD"T"HH24:MI'), to_char(end_at, 'YYYY-MM-DD"T"HH24:MI'), description, color, status, generated_by_planner, manually_modified, patient_number,COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),room FROM appointments WHERE start_at >= $1 AND start_at < $2 ORDER BY start_at`, from, to)
+	rows, err := s.db.Query(r.Context(), `SELECT id, title, to_char(start_at, 'YYYY-MM-DD"T"HH24:MI'), to_char(end_at, 'YYYY-MM-DD"T"HH24:MI'), description, color, status, generated_by_planner, manually_modified, patient_number,COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),room,is_optional FROM appointments WHERE start_at >= $1 AND start_at < $2 ORDER BY start_at`, from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load appointments")
 		return
@@ -327,7 +336,7 @@ func (s *server) listAppointments(w http.ResponseWriter, r *http.Request) {
 	items := make([]appointment, 0)
 	for rows.Next() {
 		var item appointment
-		if err := rows.Scan(&item.ID, &item.Title, &item.StartAt, &item.EndAt, &item.Description, &item.Color, &item.Status, &item.GeneratedByPlanner, &item.ManuallyModified, &item.PatientNumber, &item.ProcedureID, &item.SourcePlanDate, &item.Room); err != nil {
+		if err := rows.Scan(&item.ID, &item.Title, &item.StartAt, &item.EndAt, &item.Description, &item.Color, &item.Status, &item.GeneratedByPlanner, &item.ManuallyModified, &item.PatientNumber, &item.ProcedureID, &item.SourcePlanDate, &item.Room, &item.Optional); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not decode appointments")
 			return
 		}
@@ -370,8 +379,10 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not lock appointment day")
 		return
 	}
+	var workingHours settings
 	if item.Status != "cancelled" {
-		workingHours, loadErr := loadSettings(r.Context(), tx)
+		var loadErr error
+		workingHours, loadErr = loadSettings(r.Context(), tx)
 		if loadErr != nil {
 			writeError(w, 500, "could not load organization hours")
 			return
@@ -385,7 +396,9 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 	var sourcePlanDate string
 	var previousPatient *int
 	var wasGenerated bool
-	err = tx.QueryRow(r.Context(), "SELECT COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),patient_number,generated_by_planner FROM appointments WHERE id=$1 FOR UPDATE", item.ID).Scan(&procedureID, &sourcePlanDate, &previousPatient, &wasGenerated)
+	var previousRoom string
+	item.Optional = false // Only the server's course planner assigns this flag.
+	err = tx.QueryRow(r.Context(), "SELECT COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),patient_number,generated_by_planner,is_optional,room FROM appointments WHERE id=$1 FOR UPDATE", item.ID).Scan(&procedureID, &sourcePlanDate, &previousPatient, &wasGenerated, &item.Optional, &previousRoom)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, 500, "could not load appointment procedure")
 		return
@@ -431,11 +444,32 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if procedureID != "" && item.PatientNumber != nil && item.Status != "cancelled" {
-		var minInterval int
-		var procedureName string
-		if err := tx.QueryRow(r.Context(), "SELECT min_interval_days,name FROM procedures WHERE id=$1", procedureID).Scan(&minInterval, &procedureName); err != nil {
+		var minInterval, duration, preparation int
+		var procedureName, catalogRoom string
+		var catalogOptional bool
+		if err := tx.QueryRow(r.Context(), "SELECT min_interval_days,name,duration_minutes,preparation_minutes,room,is_optional FROM procedures WHERE id=$1", procedureID).Scan(&minInterval, &procedureName, &duration, &preparation, &catalogRoom, &catalogOptional); err != nil {
 			writeError(w, 409, "procedure was removed from catalog")
 			return
+		}
+		if sourcePlanDate != "" {
+			if item.Optional != catalogOptional {
+				writeError(w, 409, "protected session conflicts with current course assignments: procedure classification changed")
+				return
+			}
+			if end.Sub(start) != time.Duration(duration+preparation)*time.Minute {
+				writeError(w, 409, fmt.Sprintf("course appointment duration must match catalog: %d minutes including preparation", duration+preparation))
+				return
+			}
+			// Preserve the booked room snapshot. An explicit room change must
+			// use the currently assigned catalog resource.
+			if !sameRoomOrEmpty(item.Room, previousRoom) && !sameRoomOrEmpty(item.Room, catalogRoom) {
+				writeError(w, 409, "course appointment room must match catalog or existing booking")
+				return
+			}
+			if err := validateManualCourseGrid(r.Context(), tx, workingHours, item, start); err != nil {
+				writeError(w, 409, err.Error())
+				return
+			}
 		}
 		var repeatConflict bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM appointments
@@ -453,7 +487,7 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 	if sourcePlanDate != "" && item.PatientNumber != nil {
 		var candidate *courseSession
 		if item.Status != "cancelled" && procedureID != "" {
-			candidate = &courseSession{id: item.ID, procedureID: procedureID, start: start, end: end}
+			candidate = &courseSession{id: item.ID, procedureID: procedureID, start: start, end: end, optional: item.Optional}
 		}
 		if err := validateProposedCourseSessions(r.Context(), tx, sourcePlanDate, *item.PatientNumber, item.ID, candidate); err != nil {
 			writeError(w, http.StatusConflict, err.Error())
@@ -584,7 +618,7 @@ func (s *server) listProcedures(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load catalog revision")
 		return
 	}
-	rows, err := tx.Query(r.Context(), "SELECT id,position,name,duration_minutes,preparation_minutes,is_relaxing,min_interval_days,default_weekly_count,default_session_count,room,COALESCE(default_prerequisite_id,'') FROM procedures ORDER BY position,id")
+	rows, err := tx.Query(r.Context(), "SELECT id,position,name,duration_minutes,preparation_minutes,is_relaxing,min_interval_days,default_weekly_count,default_session_count,room,COALESCE(default_prerequisite_id,''),is_optional FROM procedures ORDER BY position,id")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load procedures")
 		return
@@ -592,7 +626,7 @@ func (s *server) listProcedures(w http.ResponseWriter, r *http.Request) {
 	items := make([]procedure, 0)
 	for rows.Next() {
 		var item procedure
-		if err := rows.Scan(&item.ID, &item.Position, &item.Name, &item.DurationMinutes, &item.PreparationMinutes, &item.IsRelaxing, &item.MinIntervalDays, &item.DefaultWeeklyCount, &item.DefaultSessionCount, &item.Room, &item.DefaultPrerequisiteID); err != nil {
+		if err := rows.Scan(&item.ID, &item.Position, &item.Name, &item.DurationMinutes, &item.PreparationMinutes, &item.IsRelaxing, &item.MinIntervalDays, &item.DefaultWeeklyCount, &item.DefaultSessionCount, &item.Room, &item.DefaultPrerequisiteID, &item.IsOptional); err != nil {
 			rows.Close()
 			writeError(w, http.StatusInternalServerError, "could not decode procedures")
 			return
@@ -643,6 +677,7 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 		procedure
 		DefaultSessionCount   json.RawMessage `json:"defaultSessionCount"`
 		DefaultPrerequisiteID json.RawMessage `json:"defaultPrerequisiteId"`
+		IsOptional            *bool           `json:"isOptional"`
 	}
 	if !decode(w, r, &payload) {
 		return
@@ -659,6 +694,11 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	// Serialize catalog updates and deletions so validation sees the full final
 	// state, including references from procedures outside this PUT batch.
+	// Use the same transaction lock as plan saves and calendar mutations.
+	if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
+		writeError(w, 500, "could not lock appointment changes")
+		return
+	}
 	if _, err := tx.Exec(r.Context(), "LOCK TABLE procedures IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		writeError(w, 500, "could not save procedures")
 		return
@@ -680,9 +720,10 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 		isRelaxing          bool
 		prerequisiteID      string
 		defaultSessionCount int
+		isOptional          bool
 	}
 	rules := make(map[string]prerequisiteRule)
-	rows, err := tx.Query(r.Context(), "SELECT id,is_relaxing,COALESCE(default_prerequisite_id,''),default_session_count FROM procedures")
+	rows, err := tx.Query(r.Context(), "SELECT id,is_relaxing,COALESCE(default_prerequisite_id,''),default_session_count,is_optional FROM procedures")
 	if err != nil {
 		writeError(w, 500, "could not load procedures")
 		return
@@ -690,7 +731,7 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id string
 		var rule prerequisiteRule
-		if err := rows.Scan(&id, &rule.isRelaxing, &rule.prerequisiteID, &rule.defaultSessionCount); err != nil {
+		if err := rows.Scan(&id, &rule.isRelaxing, &rule.prerequisiteID, &rule.defaultSessionCount, &rule.isOptional); err != nil {
 			rows.Close()
 			writeError(w, 500, "could not load procedures")
 			return
@@ -707,6 +748,21 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 	seen := make(map[string]bool, len(payload))
 	for _, incoming := range payload {
 		item := incoming.procedure
+		item.IsOptional = rules[item.ID].isOptional
+		if incoming.IsOptional != nil {
+			item.IsOptional = *incoming.IsOptional
+		}
+		if item.IsOptional != rules[item.ID].isOptional {
+			var conflict bool
+			if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM appointments WHERE source_procedure_id=$1 AND status='scheduled' AND manually_modified AND is_optional<>$2)", item.ID, item.IsOptional).Scan(&conflict); err != nil {
+				writeError(w, 500, "could not check protected procedure sessions")
+				return
+			}
+			if conflict {
+				writeError(w, http.StatusConflict, "protected sessions prevent changing procedure classification")
+				return
+			}
+		}
 		item.DefaultSessionCount = rules[item.ID].defaultSessionCount
 		if item.DefaultSessionCount == 0 {
 			item.DefaultSessionCount = 1
@@ -734,7 +790,7 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seen[item.ID] = true
-		rules[item.ID] = prerequisiteRule{isRelaxing: item.IsRelaxing, prerequisiteID: item.DefaultPrerequisiteID, defaultSessionCount: item.DefaultSessionCount}
+		rules[item.ID] = prerequisiteRule{isRelaxing: item.IsRelaxing, prerequisiteID: item.DefaultPrerequisiteID, defaultSessionCount: item.DefaultSessionCount, isOptional: item.IsOptional}
 		items = append(items, item)
 	}
 	for id, rule := range rules {
@@ -742,8 +798,26 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		prerequisite, exists := rules[rule.prerequisiteID]
-		if rule.isRelaxing || rule.prerequisiteID == id || !exists || !prerequisite.isRelaxing {
+		if rule.isOptional || prerequisite.isOptional || rule.isRelaxing || rule.prerequisiteID == id || !exists || !prerequisite.isRelaxing {
 			writeError(w, http.StatusBadRequest, "prerequisite must be an existing relaxing procedure assigned to a non-relaxing procedure")
+			return
+		}
+	}
+	for _, item := range items {
+		var linkedTarget, linkedPrep, overrideTarget bool
+		if err := tx.QueryRow(r.Context(), `SELECT
+			EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1 AND (prerequisite_procedure_id IS NOT NULL OR cardinality(prerequisite_alternative_ids)>0)),
+			EXISTS(SELECT 1 FROM day_plan_items WHERE prerequisite_procedure_id=$1 OR $1=ANY(prerequisite_alternative_ids)),
+			EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1 AND prerequisite_override_set)`, item.ID).Scan(&linkedTarget, &linkedPrep, &overrideTarget); err != nil {
+			writeError(w, 500, "could not check optional procedure links")
+			return
+		}
+		if item.IsOptional && (linkedTarget || linkedPrep) {
+			writeError(w, 400, "linked procedure sessions must remain mandatory")
+			return
+		}
+		if ((linkedTarget || overrideTarget) && item.IsRelaxing) || (linkedPrep && !item.IsRelaxing) {
+			writeError(w, 400, "linked procedures must preserve their relaxing or non-relaxing role")
 			return
 		}
 	}
@@ -751,19 +825,19 @@ func (s *server) saveProcedures(w http.ResponseWriter, r *http.Request) {
 	for index, item := range items {
 		item.Position = index
 		items[index].Position = index
-		batch.Queue(`INSERT INTO procedures (id,position,name,duration_minutes,preparation_minutes,is_relaxing,min_interval_days,default_weekly_count,default_session_count,room,default_prerequisite_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''))
+		batch.Queue(`INSERT INTO procedures (id,position,name,duration_minutes,preparation_minutes,is_relaxing,min_interval_days,default_weekly_count,default_session_count,room,default_prerequisite_id,is_optional)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12)
 			ON CONFLICT (id) DO UPDATE SET position=EXCLUDED.position,name=EXCLUDED.name,duration_minutes=EXCLUDED.duration_minutes,
 			preparation_minutes=EXCLUDED.preparation_minutes,is_relaxing=EXCLUDED.is_relaxing,min_interval_days=EXCLUDED.min_interval_days,
 			default_weekly_count=EXCLUDED.default_weekly_count,default_session_count=EXCLUDED.default_session_count,room=EXCLUDED.room,
-			default_prerequisite_id=EXCLUDED.default_prerequisite_id,updated_at=now()
+			default_prerequisite_id=EXCLUDED.default_prerequisite_id,is_optional=EXCLUDED.is_optional,updated_at=now()
 			WHERE (procedures.position,procedures.name,procedures.duration_minutes,procedures.preparation_minutes,
 				procedures.is_relaxing,procedures.min_interval_days,procedures.default_weekly_count,procedures.default_session_count,
-				procedures.room,procedures.default_prerequisite_id)
+				procedures.room,procedures.default_prerequisite_id,procedures.is_optional)
 			IS DISTINCT FROM
 				(EXCLUDED.position,EXCLUDED.name,EXCLUDED.duration_minutes,EXCLUDED.preparation_minutes,
 				EXCLUDED.is_relaxing,EXCLUDED.min_interval_days,EXCLUDED.default_weekly_count,EXCLUDED.default_session_count,
-				EXCLUDED.room,EXCLUDED.default_prerequisite_id)`, item.ID, item.Position, strings.TrimSpace(item.Name), item.DurationMinutes, item.PreparationMinutes, item.IsRelaxing, item.MinIntervalDays, item.DefaultWeeklyCount, item.DefaultSessionCount, strings.TrimSpace(item.Room), item.DefaultPrerequisiteID)
+				EXCLUDED.room,EXCLUDED.default_prerequisite_id,EXCLUDED.is_optional)`, item.ID, item.Position, strings.TrimSpace(item.Name), item.DurationMinutes, item.PreparationMinutes, item.IsRelaxing, item.MinIntervalDays, item.DefaultWeeklyCount, item.DefaultSessionCount, strings.TrimSpace(item.Room), item.DefaultPrerequisiteID, item.IsOptional)
 	}
 	changed := false
 	if batch.Len() > 0 {
@@ -804,6 +878,10 @@ func (s *server) deleteProcedure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	if _, err := tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
+		writeError(w, 500, "could not lock appointment changes")
+		return
+	}
 	if _, err := tx.Exec(r.Context(), "LOCK TABLE procedures IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not check procedure usage")
 		return
@@ -822,7 +900,7 @@ func (s *server) deleteProcedure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var referenced, requiredByCatalog bool
-	if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1), EXISTS(SELECT 1 FROM procedures WHERE default_prerequisite_id=$1)", r.PathValue("id")).Scan(&referenced, &requiredByCatalog); err != nil {
+	if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM day_plan_items WHERE procedure_id=$1 OR $1=ANY(prerequisite_alternative_ids)), EXISTS(SELECT 1 FROM procedures WHERE default_prerequisite_id=$1)", r.PathValue("id")).Scan(&referenced, &requiredByCatalog); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not check procedure usage")
 		return
 	}
@@ -888,7 +966,7 @@ func loadDayPlan(ctx context.Context, db interface {
 	rows, err := db.Query(ctx, `SELECT p.patient_number,p.severity,p.stay_days,
 		COALESCE(to_char(p.arrival_date,'YYYY-MM-DD'),to_char(p.schedule_date,'YYYY-MM-DD')),
 		COALESCE(to_char(p.discharge_date,'YYYY-MM-DD'),to_char(p.schedule_date + p.stay_days - 1,'YYYY-MM-DD')),
-			i.procedure_id,i.session_count,i.prerequisite_procedure_id,i.prerequisite_override_set,i.prerequisite_override_id
+			i.procedure_id,i.session_count,i.prerequisite_procedure_id,i.prerequisite_override_set,i.prerequisite_override_id,i.prerequisite_alternative_ids
 		FROM day_plan_patients p LEFT JOIN day_plan_items i ON i.schedule_date=p.schedule_date AND i.patient_number=p.patient_number
 		WHERE p.schedule_date=$1 ORDER BY p.patient_number,i.position`, date)
 	if err != nil {
@@ -906,14 +984,15 @@ func loadDayPlan(ctx context.Context, db interface {
 		var prerequisiteID *string
 		var overrideSet *bool
 		var overrideID *string
-		if err := rows.Scan(&patientNumber, &severity, &stayDays, &arrivalDate, &departureDate, &procedureID, &sessionCount, &prerequisiteID, &overrideSet, &overrideID); err != nil {
+		var alternatives []string
+		if err := rows.Scan(&patientNumber, &severity, &stayDays, &arrivalDate, &departureDate, &procedureID, &sessionCount, &prerequisiteID, &overrideSet, &overrideID, &alternatives); err != nil {
 			return plan, err
 		}
 		index, exists := byPatient[patientNumber]
 		if !exists {
 			index = len(plan.Plans)
 			byPatient[patientNumber] = index
-			plan.Plans = append(plan.Plans, patientPlan{PatientNumber: patientNumber, Severity: severity, StayDays: stayDays, ArrivalDate: arrivalDate, DepartureDate: departureDate, CourseKey: date, ProcedureIDs: []string{}, ProcedureCounts: map[string]int{}, ProcedurePrerequisites: map[string]string{}, ProcedurePrerequisiteOverrides: map[string]*string{}})
+			plan.Plans = append(plan.Plans, patientPlan{PatientNumber: patientNumber, Severity: severity, StayDays: stayDays, ArrivalDate: arrivalDate, DepartureDate: departureDate, CourseKey: date, ProcedureIDs: []string{}, ProcedureCounts: map[string]int{}, ProcedurePrerequisites: map[string]string{}, ProcedurePrerequisiteOverrides: map[string]*string{}, ProcedurePrerequisiteAlternatives: map[string][]string{}})
 		}
 		if procedureID != nil {
 			plan.Plans[index].ProcedureIDs = append(plan.Plans[index].ProcedureIDs, *procedureID)
@@ -923,6 +1002,9 @@ func loadDayPlan(ctx context.Context, db interface {
 			}
 			if overrideSet != nil && *overrideSet {
 				plan.Plans[index].ProcedurePrerequisiteOverrides[*procedureID] = overrideID
+			}
+			if len(alternatives) > 0 {
+				plan.Plans[index].ProcedurePrerequisiteAlternatives[*procedureID] = alternatives
 			}
 		}
 	}
@@ -948,7 +1030,6 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	seenPatients := map[int]bool{}
 	procedureIDs := map[string]bool{}
-	procedurePrerequisites := map[int]map[string]int{}
 	for _, patient := range plan.Plans {
 		if patient.PatientNumber < 1 || seenPatients[patient.PatientNumber] || (patient.Severity != "high" && patient.Severity != "medium" && patient.Severity != "low") || len(patient.ProcedureIDs) > 500 || patient.StayDays < 1 || patient.StayDays > 365 || len(patient.ProcedureCounts) != len(patient.ProcedureIDs) || len(patient.ProcedurePrerequisites) > len(patient.ProcedureIDs) || len(patient.ProcedurePrerequisiteOverrides) > len(patient.ProcedureIDs) {
 			writeError(w, http.StatusBadRequest, "invalid patient plan")
@@ -969,10 +1050,6 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "invalid procedure prerequisite")
 				return
 			}
-			if procedurePrerequisites[patient.PatientNumber] == nil {
-				procedurePrerequisites[patient.PatientNumber] = map[string]int{}
-			}
-			procedurePrerequisites[patient.PatientNumber][prerequisiteID] += patient.ProcedureCounts[targetID]
 		}
 		for targetID, overrideID := range patient.ProcedurePrerequisiteOverrides {
 			if patient.Severity != "high" || !seenProcedures[targetID] {
@@ -990,11 +1067,25 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		for prerequisiteID, requiredCount := range procedurePrerequisites[patient.PatientNumber] {
-			if patient.ProcedureCounts[prerequisiteID] < requiredCount {
-				writeError(w, http.StatusUnprocessableEntity, "not enough prerequisite sessions assigned")
+		for targetID, alternatives := range patient.ProcedurePrerequisiteAlternatives {
+			_, hasEffective := patient.ProcedurePrerequisites[targetID]
+			_, hasOverride := patient.ProcedurePrerequisiteOverrides[targetID]
+			if patient.Severity != "high" || !seenProcedures[targetID] || hasEffective || hasOverride || len(alternatives) < 2 || len(alternatives) > len(seenProcedures) {
+				writeError(w, http.StatusBadRequest, "invalid procedure prerequisite alternatives")
 				return
 			}
+			seen := map[string]bool{}
+			for _, id := range alternatives {
+				if !seenProcedures[id] || id == targetID || seen[id] {
+					writeError(w, http.StatusBadRequest, "invalid procedure prerequisite alternatives")
+					return
+				}
+				seen[id] = true
+			}
+		}
+		if _, err := allocatePrerequisiteCounts(patient); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "not enough prerequisite sessions assigned")
+			return
 		}
 	}
 	if plan.SelectedPatientNumber != nil && !seenPatients[*plan.SelectedPatientNumber] {
@@ -1074,20 +1165,22 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 		procedureIDList = append(procedureIDList, procedureID)
 	}
 	procedureRelaxing := map[string]bool{}
-	procedureRows, err := tx.Query(r.Context(), "SELECT id,is_relaxing FROM procedures WHERE id=ANY($1)", procedureIDList)
+	procedureOptional := map[string]bool{}
+	procedureRows, err := tx.Query(r.Context(), "SELECT id,is_relaxing,is_optional FROM procedures WHERE id=ANY($1)", procedureIDList)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not validate patient procedures")
 		return
 	}
 	for procedureRows.Next() {
 		var id string
-		var isRelaxing bool
-		if err := procedureRows.Scan(&id, &isRelaxing); err != nil {
+		var isRelaxing, isOptional bool
+		if err := procedureRows.Scan(&id, &isRelaxing, &isOptional); err != nil {
 			procedureRows.Close()
 			writeError(w, http.StatusInternalServerError, "could not validate patient procedures")
 			return
 		}
 		procedureRelaxing[id] = isRelaxing
+		procedureOptional[id] = isOptional
 	}
 	if err := procedureRows.Err(); err != nil {
 		procedureRows.Close()
@@ -1101,15 +1194,27 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, patient := range plan.Plans {
 		for targetID, prerequisiteID := range patient.ProcedurePrerequisites {
-			if !procedureRelaxing[prerequisiteID] || procedureRelaxing[targetID] {
+			if procedureOptional[targetID] || procedureOptional[prerequisiteID] || !procedureRelaxing[prerequisiteID] || procedureRelaxing[targetID] {
 				writeError(w, http.StatusUnprocessableEntity, "prerequisite must be a relaxing procedure")
 				return
 			}
 		}
 		for targetID, overrideID := range patient.ProcedurePrerequisiteOverrides {
-			if procedureRelaxing[targetID] || (overrideID != nil && !procedureRelaxing[*overrideID]) {
+			if procedureRelaxing[targetID] || (overrideID != nil && (procedureOptional[targetID] || procedureOptional[*overrideID] || !procedureRelaxing[*overrideID])) {
 				writeError(w, http.StatusUnprocessableEntity, "prerequisite override must target a non-relaxing procedure and reference a relaxing procedure")
 				return
+			}
+		}
+		for targetID, alternatives := range patient.ProcedurePrerequisiteAlternatives {
+			if procedureOptional[targetID] || procedureRelaxing[targetID] {
+				writeError(w, http.StatusUnprocessableEntity, "prerequisite alternatives must target a mandatory non-relaxing procedure")
+				return
+			}
+			for _, id := range alternatives {
+				if procedureOptional[id] || !procedureRelaxing[id] {
+					writeError(w, http.StatusUnprocessableEntity, "prerequisite alternatives must be mandatory relaxing procedures")
+					return
+				}
 			}
 		}
 	}
@@ -1137,7 +1242,7 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 				prerequisiteID = value
 			}
 			overrideID, overrideSet := patient.ProcedurePrerequisiteOverrides[procedureID]
-			if _, err = tx.Exec(r.Context(), "INSERT INTO day_plan_items(schedule_date,patient_number,procedure_id,position,session_count,prerequisite_procedure_id,prerequisite_override_set,prerequisite_override_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", day, patient.PatientNumber, procedureID, index, patient.ProcedureCounts[procedureID], prerequisiteID, overrideSet, overrideID); err != nil {
+			if _, err = tx.Exec(r.Context(), "INSERT INTO day_plan_items(schedule_date,patient_number,procedure_id,position,session_count,prerequisite_procedure_id,prerequisite_override_set,prerequisite_override_id,prerequisite_alternative_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::text[],'{}'))", day, patient.PatientNumber, procedureID, index, patient.ProcedureCounts[procedureID], prerequisiteID, overrideSet, overrideID, patient.ProcedurePrerequisiteAlternatives[procedureID]); err != nil {
 				writeError(w, http.StatusInternalServerError, "could not save patient procedures")
 				return
 			}
@@ -1331,7 +1436,7 @@ func explainUnscheduledProcedure(plan patientPlan, p procedure, requested int, c
 	if requested > maxSessions(availableDays, p.MinIntervalDays, p.DefaultWeeklyCount) {
 		return "absence", "Отсутствие пациента сокращает число доступных дней для курса.", "Измените период лечения или пересмотрите дни отсутствия."
 	}
-	return "capacity", "Не хватило свободных временных окон с учётом других процедур и занятости кабинетов.", "Освободите время в расписании, измените длительность процедур или продлите период лечения."
+	return "capacity", "Поиск не нашёл подходящего размещения с учётом других процедур и занятости кабинетов. Это не доказательство невозможности.", "Проверьте занятость и ограничения курса."
 }
 
 func (s *server) generate(w http.ResponseWriter, r *http.Request) {
@@ -1390,7 +1495,7 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not replace generated schedule")
 		return
 	}
-	occupiedRows, err := tx.Query(ctx, "SELECT start_at,end_at,patient_number,COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),room FROM appointments WHERE status <> 'cancelled' AND start_at >= $1 AND start_at < $2", windowStart.AddDate(0, 0, -365), windowEndExclusive)
+	occupiedRows, err := tx.Query(ctx, "SELECT id,start_at,end_at,patient_number,COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),room FROM appointments WHERE status <> 'cancelled' AND start_at >= $1 AND start_at < $2", windowStart.AddDate(0, 0, -365), windowEndExclusive)
 	if err != nil {
 		writeError(w, 500, "could not load existing appointments")
 		return
@@ -1398,7 +1503,7 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	occupied := make([]timeSlot, 0)
 	for occupiedRows.Next() {
 		var slot timeSlot
-		if err = occupiedRows.Scan(&slot.start, &slot.end, &slot.patient, &slot.procedureID, &slot.sourcePlanDate, &slot.room); err != nil {
+		if err = occupiedRows.Scan(&slot.id, &slot.start, &slot.end, &slot.patient, &slot.procedureID, &slot.sourcePlanDate, &slot.room); err != nil {
 			occupiedRows.Close()
 			writeError(w, 500, "could not read existing appointments")
 			return
@@ -1413,7 +1518,7 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	occupiedRows.Close()
-	rows, err := tx.Query(ctx, "SELECT id,name,duration_minutes,preparation_minutes,is_relaxing,min_interval_days,default_weekly_count,default_session_count,room,COALESCE(default_prerequisite_id,'') FROM procedures")
+	rows, err := tx.Query(ctx, "SELECT id,name,duration_minutes,preparation_minutes,is_relaxing,min_interval_days,default_weekly_count,default_session_count,room,COALESCE(default_prerequisite_id,''),is_optional FROM procedures")
 	if err != nil {
 		writeError(w, 500, "could not load procedures")
 		return
@@ -1421,7 +1526,7 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	procedureMap := map[string]procedure{}
 	for rows.Next() {
 		var p procedure
-		if err = rows.Scan(&p.ID, &p.Name, &p.DurationMinutes, &p.PreparationMinutes, &p.IsRelaxing, &p.MinIntervalDays, &p.DefaultWeeklyCount, &p.DefaultSessionCount, &p.Room, &p.DefaultPrerequisiteID); err != nil {
+		if err = rows.Scan(&p.ID, &p.Name, &p.DurationMinutes, &p.PreparationMinutes, &p.IsRelaxing, &p.MinIntervalDays, &p.DefaultWeeklyCount, &p.DefaultSessionCount, &p.Room, &p.DefaultPrerequisiteID, &p.IsOptional); err != nil {
 			rows.Close()
 			writeError(w, 500, "could not load procedures")
 			return
@@ -1439,17 +1544,28 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "no procedures assigned to patients")
 		return
 	}
-	if totalSessions > 3000 {
+	fullPlans := catalogOptionalPlans(plan.Plans, procedureMap)
+	mandatory, optionalRequested, err := mandatoryCoursePlans(fullPlans)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if totalSessions-optionalRequested > 3000 {
 		writeError(w, 400, "too many sessions in one treatment plan (maximum 3000)")
 		return
 	}
+	if totalSessions == optionalRequested {
+		writeError(w, http.StatusUnprocessableEntity, "no mandatory procedures assigned to patients")
+		return
+	}
+	plan.Plans = mandatory
 	warnings := courseWarnings(plan.Plans, procedureMap)
 	absences, err := loadAbsenceDays(ctx, tx, input.Date)
 	if err != nil {
 		writeError(w, 500, "could not load patient absences")
 		return
 	}
-	protectedRows, err := tx.Query(ctx, `SELECT id,patient_number,title,source_procedure_id,start_at,end_at FROM appointments
+	protectedRows, err := tx.Query(ctx, `SELECT id,patient_number,title,source_procedure_id,start_at,end_at,is_optional,room FROM appointments
 		WHERE generated_by_planner AND manually_modified AND status='scheduled'
 		AND (source_plan_date=$1 OR (source_plan_date IS NULL AND start_at >= $1 AND start_at < $2))`, day, day.AddDate(0, 0, 1))
 	if err != nil {
@@ -1463,11 +1579,13 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		procedureID *string
 		startAt     time.Time
 		endAt       time.Time
+		optional    bool
+		room        string
 	}
 	protected := []protectedAppointment{}
 	for protectedRows.Next() {
 		var item protectedAppointment
-		if err = protectedRows.Scan(&item.id, &item.patient, &item.title, &item.procedureID, &item.startAt, &item.endAt); err != nil {
+		if err = protectedRows.Scan(&item.id, &item.patient, &item.title, &item.procedureID, &item.startAt, &item.endAt, &item.optional, &item.room); err != nil {
 			protectedRows.Close()
 			writeError(w, 500, "could not load protected appointments")
 			return
@@ -1480,13 +1598,44 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	protectedRows.Close()
+	// Keep the full original assignments for validation, not only the
+	// outstanding counts after manually protected sessions are subtracted.
+	settingsValue, err := loadSettings(ctx, tx)
+	if err != nil {
+		writeError(w, 500, "could not load calendar settings")
+		return
+	}
+	protectedAppointments := []appointment{}
+	fullByPatient := map[int]patientPlan{}
+	for _, p := range fullPlans {
+		fullByPatient[p.PatientNumber] = p
+	}
+	for _, kept := range protected {
+		if kept.patient == nil || kept.procedureID == nil {
+			continue // Legacy unlinked records are associated below if possible.
+		}
+		p := fullByPatient[*kept.patient]
+		proc, known := procedureMap[*kept.procedureID]
+		if !known || p.ProcedureCounts[proc.ID] <= 0 || proc.IsOptional != kept.optional {
+			writeError(w, http.StatusConflict, "protected session conflicts with current course assignments")
+			return
+		}
+		protectedAppointments = append(protectedAppointments, appointment{ID: kept.id, PatientNumber: kept.patient, ProcedureID: proc.ID, Room: kept.room, StartAt: kept.startAt.Format("2006-01-02T15:04"), EndAt: kept.endAt.Format("2006-01-02T15:04"), Optional: kept.optional})
+	}
+	if err := validateProtectedCourseAppointments(windowStart, fullPlans, procedureMap, settingsValue, occupied, absences, protectedAppointments); err != nil {
+		writeError(w, http.StatusConflict, "protected session conflicts with current course assignments: "+err.Error())
+		return
+	}
 	protectedCount := 0
 	protectedByProcedure := map[int]map[string]int{}
+	protectedOptional := map[int]map[string]int{}
+	protectedMandatorySlots := []timeSlot{}
 	remainingPlans := make([]patientPlan, len(plan.Plans))
 	for index, patient := range plan.Plans {
 		remainingPlans[index] = patient
 		remainingPlans[index].ProcedureCounts = make(map[string]int, len(patient.ProcedureCounts))
 		remainingPlans[index].ProcedurePrerequisites = make(map[string]string, len(patient.ProcedurePrerequisites))
+		remainingPlans[index].ProcedurePrerequisiteAlternatives = cloneAlternativePrerequisites(patient.ProcedurePrerequisiteAlternatives)
 		for id, count := range patient.ProcedureCounts {
 			remainingPlans[index].ProcedureCounts[id] = count
 		}
@@ -1497,6 +1646,15 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	for protectedIndex := range protected {
 		kept := protected[protectedIndex]
 		if kept.patient == nil {
+			continue
+		}
+		if kept.optional {
+			if kept.procedureID != nil {
+				if protectedOptional[*kept.patient] == nil {
+					protectedOptional[*kept.patient] = map[string]int{}
+				}
+				protectedOptional[*kept.patient][*kept.procedureID]++
+			}
 			continue
 		}
 		for index := range remainingPlans {
@@ -1520,10 +1678,18 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 				}
 				protectedByProcedure[patient.PatientNumber][id]++
 				patient.ProcedureCounts[id]--
+				protectedMandatorySlots = append(protectedMandatorySlots, timeSlot{start: time.Date(kept.startAt.Year(), kept.startAt.Month(), kept.startAt.Day(), kept.startAt.Hour(), kept.startAt.Minute(), 0, 0, time.Local), end: time.Date(kept.endAt.Year(), kept.endAt.Month(), kept.endAt.Day(), kept.endAt.Hour(), kept.endAt.Minute(), 0, 0, time.Local), patient: kept.patient, procedureID: id, sourcePlanDate: input.Date, room: kept.room})
 				if kept.procedureID == nil {
 					procedureID := id
 					kept.procedureID = &procedureID
 					protected[protectedIndex].procedureID = kept.procedureID
+					protectedAppointments = append(protectedAppointments, appointment{ID: kept.id, PatientNumber: kept.patient, ProcedureID: id, Room: kept.room, StartAt: kept.startAt.Format("2006-01-02T15:04"), EndAt: kept.endAt.Format("2006-01-02T15:04")})
+					for i := range occupied {
+						if occupied[i].id == kept.id {
+							occupied[i].procedureID = id
+							occupied[i].sourcePlanDate = input.Date
+						}
+					}
 					if _, err = tx.Exec(ctx, "UPDATE appointments SET source_plan_date=$1,source_procedure_id=$2 WHERE id=$3", day, id, kept.id); err != nil {
 						writeError(w, 500, "could not associate existing appointment")
 						return
@@ -1541,7 +1707,7 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		for targetID, prerequisiteID := range patient.ProcedurePrerequisites {
 			var targets, prerequisites []protectedAppointment
 			for _, kept := range protected {
-				if kept.patient == nil || *kept.patient != patient.PatientNumber || kept.procedureID == nil {
+				if kept.optional || kept.patient == nil || *kept.patient != patient.PatientNumber || kept.procedureID == nil {
 					continue
 				}
 				if *kept.procedureID == targetID {
@@ -1604,32 +1770,95 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 				delete(patient.ProcedurePrerequisites, targetID)
 			}
 		}
+		for targetID := range patient.ProcedurePrerequisiteAlternatives {
+			if !activeIDs[targetID] {
+				delete(patient.ProcedurePrerequisiteAlternatives, targetID)
+			}
+		}
+		if len(patient.ProcedurePrerequisiteAlternatives) > 0 {
+			if _, err := allocatePrerequisiteCounts(*patient); err != nil {
+				writeError(w, http.StatusConflict, "protected session conflicts with current course assignments: "+err.Error())
+				return
+			}
+		}
 		if err := validateCoursePrerequisites(*patient, procedureMap); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
 	}
-	settingsValue, err := loadSettings(ctx, tx)
-	if err != nil {
-		writeError(w, 500, "could not load calendar settings")
-		return
+	// Even a manually protected optional session cannot dictate where
+	// mandatory treatments are placed. Preserve it only if the new mandatory
+	// graph admits it; otherwise report a conflict and roll back.
+	protectedExtras := []appointment{}
+	protectedRequired := []appointment{}
+	for _, a := range protectedAppointments {
+		if a.Optional {
+			protectedExtras = append(protectedExtras, a)
+		} else {
+			protectedRequired = append(protectedRequired, a)
+		}
 	}
+	mandatoryOccupied := withoutCourseAppointments(occupied, protectedExtras)
 	var result scheduleResponse
 	switch os.Getenv("CLINIC_COURSE_OPTIMIZER") {
 	case "fast":
-		result, err = createCourseScheduleFast(windowStart, remainingPlans, procedureMap, settingsValue, occupied, absences)
+		result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, nil)
 	case "cp-sat":
-		result, err = createCourseScheduleCP(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, occupied, absences)
+		result, err = createCourseScheduleCP(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
 	default:
-		result, err = createCourseScheduleWithAbsences(windowStart, remainingPlans, procedureMap, settingsValue, occupied, absences)
+		result, err = createCourseScheduleWithAbsences(windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
 	}
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
 	}
+	result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	result.UnscheduledDetails = unscheduledProcedureDetails(plan.Plans, procedureMap, result.Appointments, protectedByProcedure, settingsValue, absences)
 	result.ScheduledCount += protectedCount
 	result.Warnings = warnings
+	result.OptionalRequestedCount = optionalRequested
+	if result.UnscheduledCount == 0 {
+		for _, p := range fullPlans {
+			for id, count := range p.OptionalProcedureCounts {
+				result.OptionalScheduledCount += min(count, protectedOptional[p.PatientNumber][id])
+			}
+		}
+		// Check protected extras against the completed mandatory graph before
+		// adding any new extras. Never silently delete a manual booking.
+		if len(protectedExtras) > 0 {
+			if err := validateFinalCourse(windowStart, fullPlans, procedureMap, settingsValue, occupied, absences, protectedAppointments, result); err != nil {
+				writeError(w, http.StatusConflict, "protected optional session does not fit new mandatory schedule: "+err.Error())
+				return
+			}
+		}
+	} else {
+		// An incomplete preview contains only mandatory placements; the old
+		// calendar, including its optional bookings, remains untouched.
+		protectedAppointments = protectedRequired
+		occupied = mandatoryOccupied
+	}
+	if result.UnscheduledCount == 0 && result.OptionalScheduledCount < optionalRequested {
+		additional, extraErr := addOptionalCourseSessions(fullPlans, procedureMap, settingsValue, occupied, result.Appointments, protectedMandatorySlots, protectedOptional, absences)
+		if extraErr != nil {
+			writeError(w, http.StatusInternalServerError, "could not calculate optional sessions")
+			return
+		}
+		result.Appointments = append(result.Appointments, additional...)
+		result.OptionalScheduledCount += len(additional)
+	}
+	result.OptionalSkippedCount = optionalRequested - result.OptionalScheduledCount
+	if err := validateFinalCourse(windowStart, fullPlans, procedureMap, settingsValue, occupied, absences, protectedAppointments, result); err != nil {
+		if len(protectedAppointments) > 0 {
+			writeError(w, http.StatusConflict, "protected session conflicts with current course assignments: "+err.Error())
+		} else {
+			writeError(w, http.StatusInternalServerError, "schedule validation: "+err.Error())
+		}
+		return
+	}
 	if input.Preview {
 		writeJSON(w, 200, result)
 		return
@@ -1642,6 +1871,8 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 			"unscheduledPatientNumbers": result.UnscheduledPatients,
 			"unscheduledDetails":        result.UnscheduledDetails,
 			"warnings":                  result.Warnings,
+			"searchStatus":              result.SearchStatus,
+			"infeasibilityProof":        result.InfeasibilityProof,
 		})
 		return
 	}
@@ -1651,8 +1882,8 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		// still run in the same serializable transaction and roll back together.
 		batch := &pgx.Batch{}
 		for _, item := range result.Appointments {
-			batch.Queue("INSERT INTO appointments (id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_procedure_id,room) VALUES ($1,$2,$3,$4,$5,$6,'scheduled',true,false,$7,$8,$9,$10)",
-				item.ID, item.Title, item.StartAt, item.EndAt, item.Description, item.Color, item.PatientNumber, input.Date, item.ProcedureID, item.Room)
+			batch.Queue("INSERT INTO appointments (id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_procedure_id,room,is_optional) VALUES ($1,$2,$3,$4,$5,$6,'scheduled',true,false,$7,$8,$9,$10,$11)",
+				item.ID, item.Title, item.StartAt, item.EndAt, item.Description, item.Color, item.PatientNumber, input.Date, item.ProcedureID, item.Room, item.Optional)
 		}
 		batchResults := tx.SendBatch(ctx, batch)
 		for range result.Appointments {

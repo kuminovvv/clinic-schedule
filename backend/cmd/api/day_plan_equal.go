@@ -28,6 +28,24 @@ func equalDayPlanContents(a, b dayPlan) bool {
 		if len(previous.ProcedurePrerequisiteOverrides) != len(patient.ProcedurePrerequisiteOverrides) {
 			return false
 		}
+		if len(previous.ProcedurePrerequisiteAlternatives) != len(patient.ProcedurePrerequisiteAlternatives) {
+			return false
+		}
+		for target, alternatives := range patient.ProcedurePrerequisiteAlternatives {
+			old, exists := previous.ProcedurePrerequisiteAlternatives[target]
+			if !exists || len(old) != len(alternatives) {
+				return false
+			}
+			ids := make(map[string]bool, len(old))
+			for _, id := range old {
+				ids[id] = true
+			}
+			for _, id := range alternatives {
+				if !ids[id] {
+					return false
+				}
+			}
+		}
 		for procedureID, prerequisiteID := range patient.ProcedurePrerequisites {
 			if previous.ProcedurePrerequisites[procedureID] != prerequisiteID {
 				return false

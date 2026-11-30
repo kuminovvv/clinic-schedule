@@ -74,18 +74,31 @@ func TestExistingPatientPrerequisitesBecomeExplicitOverridesIntegration(t *testi
 			t.Fatal(err)
 		}
 	}
-	migration, err := os.ReadFile("../../migrations/014_patient_prerequisite_overrides.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(ctx, string(migration)); err != nil {
-		t.Fatalf("backfill migration failed: %v", err)
+	applyRemaining := false
+	for _, path := range migrations {
+		if filepath.Base(path) == "014_patient_prerequisite_overrides.sql" {
+			applyRemaining = true
+		}
+		if !applyRemaining {
+			continue
+		}
+		migration, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, string(migration)); err != nil {
+			t.Fatalf("migration %s failed: %v", path, err)
+		}
 	}
 	plan, err := loadDayPlan(ctx, db, "2099-01-05")
 	if err != nil || len(plan.Plans) != 1 {
 		t.Fatalf("load migrated plan: %+v (%v)", plan, err)
 	}
 	patient := plan.Plans[0]
+	var optional bool
+	if err := db.QueryRow(ctx, "SELECT is_optional FROM procedures WHERE id='legacy-target'").Scan(&optional); err != nil || optional {
+		t.Fatalf("legacy procedure must remain mandatory: %v %v", optional, err)
+	}
 	if patient.ProcedurePrerequisites["legacy-target"] != "legacy-relax" {
 		t.Fatalf("legacy effective prerequisite lost: %+v", patient)
 	}

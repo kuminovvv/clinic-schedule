@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"math/rand"
 	"sort"
 	"time"
 )
@@ -18,7 +20,8 @@ func calendarDayNumber(date time.Time) int64 {
 }
 
 func validateCoursePrerequisites(plan patientPlan, procedures map[string]procedure) error {
-	if plan.Severity != "high" || len(plan.ProcedurePrerequisites) == 0 {
+	choices := prerequisiteChoices(plan)
+	if len(choices) == 0 {
 		return nil
 	}
 	selected := map[string]bool{}
@@ -26,18 +29,26 @@ func validateCoursePrerequisites(plan patientPlan, procedures map[string]procedu
 		selected[id] = true
 	}
 	required := map[string]int{}
-	for targetID, prerequisiteID := range plan.ProcedurePrerequisites {
-		prerequisite, exists := procedures[prerequisiteID]
-		target, targetExists := procedures[targetID]
-		if !selected[targetID] || !selected[prerequisiteID] || !exists || !targetExists || !prerequisite.IsRelaxing || target.IsRelaxing || targetID == prerequisiteID {
-			return fmt.Errorf("patient %d has an invalid relaxing prerequisite", plan.PatientNumber)
+	for targetID, options := range choices {
+		for _, prerequisiteID := range options {
+			prerequisite, exists := procedures[prerequisiteID]
+			target, targetExists := procedures[targetID]
+			if !selected[targetID] || (!selected[prerequisiteID] && plan.ProcedureCounts[prerequisiteID] != 0) || !exists || !targetExists || !prerequisite.IsRelaxing || target.IsRelaxing || prerequisite.IsOptional || target.IsOptional || targetID == prerequisiteID {
+				return fmt.Errorf("patient %d has an invalid relaxing prerequisite", plan.PatientNumber)
+			}
+			if len(options) == 1 {
+				required[prerequisiteID] += plan.ProcedureCounts[targetID]
+			}
 		}
-		required[prerequisiteID] += plan.ProcedureCounts[targetID]
 	}
 	for prerequisiteID, count := range required {
 		if plan.ProcedureCounts[prerequisiteID] < count {
 			return fmt.Errorf("patient %d needs at least %d sessions of relaxing procedure %q", plan.PatientNumber, count, procedures[prerequisiteID].Name)
 		}
+	}
+	if len(plan.ProcedurePrerequisiteAlternatives) > 0 {
+		_, err := allocatePrerequisiteCounts(plan)
+		return err
 	}
 	return nil
 }
@@ -50,6 +61,9 @@ func createCourseSchedule(start time.Time, plans []patientPlan, procedures map[s
 }
 
 func createCourseScheduleWithAbsences(start time.Time, plans []patientPlan, procedures map[string]procedure, settings settings, occupied []timeSlot, absences map[int]map[string]bool) (scheduleResponse, error) {
+	if hasAlternativePrerequisites(plans) {
+		return globalCourseAttempt(context.Background(), start, plans, procedures, settings, occupied, absences, rand.New(rand.NewSource(20261129)), 0)
+	}
 	result := scheduleResponse{Appointments: []appointment{}, UnscheduledPatients: []int{}}
 	planDateKey := start.Format("2006-01-02")
 	plans = append([]patientPlan(nil), plans...)

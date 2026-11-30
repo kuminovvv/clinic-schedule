@@ -11,6 +11,7 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/s
 import {Switch} from "@/shared/ui/shadcn/switch"
 import {PatientTreatmentRange} from "./patient-treatment-range"
 import {PatientAbsenceControl} from "./patient-absence-control"
+import {PatientPrerequisitePicker} from "./patient-prerequisite-picker"
 import {formatDateLabel, inclusiveDayCount} from "@/shared/lib/date-range"
 import {requiredRelaxingSessions} from "../model/patient-plan-rules"
 
@@ -27,16 +28,17 @@ type PatientSelectionPanelProps = {
   onChangeSeverityAction: (patientNumber: number, severity: Severity) => void
 	onChangeTreatmentRangeAction: (patientNumber: number, arrivalDate: string, departureDate: string) => void
   onChangeProcedureCountAction: (patientNumber: number, procedureId: string, count: number) => void
-  onChangeProcedurePrerequisiteAction: (patientNumber: number, procedureId: string, prerequisiteId: string | null) => void
+  onChangeProcedurePrerequisiteAction: (patientNumber: number, procedureId: string, prerequisiteId: string | string[] | null) => void
   onToggleProcedureAction: (procedureId: string, checked: boolean) => void
 }
 
-export const PatientSelectionPanel = ({courseKey, plans, procedures, selectedPatientNumber, onSelectPatientAction, onAddPatientAction, onRemovePatientAction, onChangeSeverityAction, onChangeTreatmentRangeAction, onChangeProcedureCountAction, onChangeProcedurePrerequisiteAction, onToggleProcedureAction}: PatientSelectionPanelProps) => {
+export const PatientSelectionPanel = (props: PatientSelectionPanelProps) => {
+  const {courseKey, plans, procedures, selectedPatientNumber, onSelectPatientAction, onAddPatientAction, onRemovePatientAction, onChangeSeverityAction, onChangeTreatmentRangeAction, onChangeProcedureCountAction, onChangeProcedurePrerequisiteAction, onToggleProcedureAction} = props
   const selectedPlan = plans.find((plan) => plan.patientNumber === selectedPatientNumber)
   const treatmentDays = selectedPlan ? inclusiveDayCount(selectedPlan.arrivalDate, selectedPlan.departureDate) : 0
   const datesReady = treatmentDays >= 1 && treatmentDays <= 365
   const requiredRelaxing = selectedPlan ? requiredRelaxingSessions(selectedPlan) : {}
-  const relaxingOptions = procedures.filter((procedure) => procedure.isRelaxing)
+  const relaxingOptions = procedures.filter((procedure) => procedure.isRelaxing && !procedure.isOptional)
   return (
     <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)] lg:grid-rows-1">
       <aside aria-label="Список пациентов" className="flex min-h-0 flex-col rounded-[20px] bg-white p-3">
@@ -85,33 +87,17 @@ export const PatientSelectionPanel = ({courseKey, plans, procedures, selectedPat
                 <div className="flex min-w-0 items-center gap-2">
                   <Switch aria-label={`Процедура: ${procedure.name}`} checked={selected} onCheckedChange={(checked) => onToggleProcedureAction(procedure.id, checked)} size="sm"/>
                   <div className="min-w-0 flex-1"><span className="block truncate font-medium" title={procedure.name}>{procedure.name}</span></div>
-                  {selected && <Label className="flex shrink-0 items-center gap-1 text-xs" title={automaticallyAssigned ? `Для связанных процедур требуется минимум ${requiredRelaxing[procedure.id]} сеансов.` : undefined}>Сеансов
+                  {selected && <Label className="flex shrink-0 items-center gap-1 text-xs" title={automaticallyAssigned ? `Для связанных процедур требуется минимум ${requiredRelaxing[procedure.id]} сеансов.` : undefined}>{procedure.isOptional ? "До сеансов" : "Сеансов"}
                     <Input aria-label={`Количество сеансов: ${procedure.name}`} className="h-8 w-16 rounded-md px-2 text-sm" type="number" step={1} min={automaticallyAssigned ? requiredRelaxing[procedure.id] : 1} max={365} value={count} onChange={(event) => onChangeProcedureCountAction(selectedPlan.patientNumber, procedure.id, Number(event.target.value))}/>
                   </Label>}
                 </div>
+                {procedure.isOptional && <p className="mt-1 pl-7 text-xs text-slate-500">Дополнительная · только в свободные окна</p>}
                 {automaticallyAssigned && <p className="mt-1 pl-7 text-xs text-slate-500">Для подготовки нужно не меньше {requiredRelaxing[procedure.id]} сеансов.</p>}
-                {selected && selectedPlan.severity === "high" && !procedure.isRelaxing && (relaxingOptions.length > 0 || selectedPlan.procedurePrerequisites?.[procedure.id]) && <div className="mt-2 pl-7">
+                {selected && selectedPlan.severity === "high" && !procedure.isOptional && !procedure.isRelaxing && (relaxingOptions.length > 0 || selectedPlan.procedurePrerequisites?.[procedure.id]) && <div className="mt-2 pl-7">
                   <Label className="mb-1 block text-xs text-slate-600">Подготовка перед процедурой</Label>
-                  <Select onValueChange={(value) => value && onChangeProcedurePrerequisiteAction(selectedPlan.patientNumber, procedure.id, value === "catalog" ? "catalog" : value === "none" ? null : value)}
-                    value={Object.prototype.hasOwnProperty.call(selectedPlan.procedurePrerequisiteOverrides ?? {}, procedure.id)
-                      ? selectedPlan.procedurePrerequisiteOverrides?.[procedure.id] ?? "none" : "catalog"}>
-                    <SelectTrigger aria-label={`Расслабляющая процедура перед ${procedure.name}`} className="h-8 w-full rounded-md px-2 text-xs sm:max-w-72">
-                      <SelectValue>{(() => {
-                        const override = selectedPlan.procedurePrerequisiteOverrides?.[procedure.id]
-                        const hasOverride = Object.prototype.hasOwnProperty.call(selectedPlan.procedurePrerequisiteOverrides ?? {}, procedure.id)
-                        const assignedName = relaxingOptions.find((option) => option.id === override)?.name
-                        const catalogName = relaxingOptions.find((option) => option.id === procedure.defaultPrerequisiteId)?.name
-                        return !hasOverride ? `По каталогу: ${catalogName ?? "не требуется"}` : override === null ? "Не требуется" : assignedName ?? "Процедура недоступна"
-                      })()}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="catalog">По каталогу: {relaxingOptions.find((option) => option.id === procedure.defaultPrerequisiteId)?.name ?? "не требуется"}</SelectItem>
-                      <SelectItem value="none">Не требуется (для этого пациента)</SelectItem>
-                      {relaxingOptions.map((relaxing) =>
-                        <SelectItem key={relaxing.id} value={relaxing.id}>{relaxing.name}</SelectItem>
-                      )}
-                    </SelectContent>
-                  </Select>
+                  <PatientPrerequisitePicker plan={selectedPlan} procedure={procedure} options={relaxingOptions}
+                    onChangeAction={value => onChangeProcedurePrerequisiteAction(selectedPlan.patientNumber, procedure.id, value)}/>
+                  {Boolean(selectedPlan.procedurePrerequisiteAlternatives?.[procedure.id]?.length) && <p className="mt-1 text-xs text-muted-foreground">Одна из выбранных · число сеансов каждого вида задаётся отдельно.</p>}
                 </div>}
               </div>
             })}</div> : <p className="px-3 py-8 text-center text-sm text-slate-500">В каталоге пока нет процедур. Добавьте их в разделе «Каталог процедур».</p>}

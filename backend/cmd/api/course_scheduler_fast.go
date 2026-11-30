@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"math/rand"
 	"sort"
 	"time"
 )
@@ -28,6 +30,16 @@ type fastCourseProcedure struct {
 }
 
 func createCourseScheduleFast(start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool) (scheduleResponse, error) {
+	return createCourseScheduleFastAttempt(context.Background(), start, plans, procedures, config, occupied, absences, nil)
+}
+
+func createCourseScheduleFastAttempt(ctx context.Context, start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, rng *rand.Rand) (scheduleResponse, error) {
+	if hasAlternativePrerequisites(plans) {
+		if rng == nil {
+			rng = rand.New(rand.NewSource(20261129))
+		}
+		return globalCourseAttempt(ctx, start, plans, procedures, config, occupied, absences, rng, 0)
+	}
 	result := scheduleResponse{Appointments: []appointment{}, UnscheduledPatients: []int{}}
 	planKey := start.Format("2006-01-02")
 	if len(plans) > 0 && plans[0].CourseKey != "" {
@@ -44,6 +56,9 @@ func createCourseScheduleFast(start time.Time, plans []patientPlan, procedures m
 		}
 		return ordered[i].PatientNumber < ordered[j].PatientNumber
 	})
+	if rng != nil {
+		rng.Shuffle(len(ordered), func(i, j int) { ordered[i], ordered[j] = ordered[j], ordered[i] })
+	}
 
 	// Calendar constraints do not depend on patient number. Construct them
 	// once, then add the patient-specific absence and occupied intervals below.
@@ -81,6 +96,9 @@ func createCourseScheduleFast(start time.Time, plans []patientPlan, procedures m
 
 	for _, plan := range ordered {
 		patient := plan.PatientNumber
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		fixed := map[string][]int{}
 		days := make([]fastCourseDay, plan.StayDays)
 		copy(days, baseDays[plan.StartOffset:plan.StartOffset+plan.StayDays])
@@ -167,6 +185,9 @@ func createCourseScheduleFast(start time.Time, plans []patientPlan, procedures m
 				weeklyLimit = 7
 			}
 			for repeat := 0; repeat < item.count; repeat++ {
+				if err := ctx.Err(); err != nil {
+					return result, err
+				}
 				// Required relaxation sessions are placed together with their
 				// target below, so a relaxation cannot be stranded on an unusable day.
 				if repeat < requiredPrerequisiteCounts[item.id] {

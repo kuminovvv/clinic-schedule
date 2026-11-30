@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Exercise the real EXIT handler with fake Compose and disposable config files.
+# Never runs the deployment entry point or touches a real database.
+set -Eeuo pipefail
+cd "$(dirname "$0")"
+bash -n deploy.sh
+source <(awk '/^finish\(\) \{/ { capture=1 } capture && /^trap / { exit } capture { print }' deploy.sh)
+declare -F finish >/dev/null
+root="$(mktemp -d)"
+trap 'rm -rf -- "$root"' EXIT
+
+check_case() {
+  local mode="$1" expected="$2" result=0
+  local dir="$root/$mode"
+  mkdir -p "$dir/backup" "$dir/deploy"
+  printf 'old\n' > "$dir/backup/.env"
+  printf 'old\n' > "$dir/backup/docker-compose.prod.yml"
+  printf 'new\n' > "$dir/.env"
+  printf 'new\n' > "$dir/docker-compose.prod.yml"
+  (
+    APP_DIR="$dir"
+    ENV_FILE="$dir/.env"
+    COMPOSE_FILE="$dir/docker-compose.prod.yml"
+    CADDY_FILE="$dir/deploy/Caddyfile"
+    backup_dir="$dir/backup"
+    docker_config_dir=""
+    RELEASE_TAG="test"
+    changed=true
+    had_compose=true
+    had_caddy=false
+    had_backup_script=false
+    compose() {
+      case "$1" in
+        stop) [[ "$mode" != stop_failed ]] ;;
+        exec)
+          case "$mode" in
+            safe) echo t ;;
+            alternatives|optional) echo f ;;
+            db_failed) return 1 ;;
+            *) return 1 ;;
+          esac ;;
+        pull|up) echo "$1" >> "$dir/restarted" ;;
+        *) return 1 ;;
+      esac
+    }
+    finish 1
+  ) || result=$?
+  [[ "$result" == 1 ]]
+  if [[ "$expected" == restored ]]; then
+    [[ "$(cat "$dir/.env")" == old && -f "$dir/restarted" && ! -d "$dir/backup" ]]
+  else
+    [[ "$(cat "$dir/.env")" == new && ! -e "$dir/restarted" && -d "$dir/backup" ]]
+  fi
+  echo "PASS: rollback $mode"
+}
+
+check_case safe restored
+check_case alternatives blocked
+check_case optional blocked
+check_case db_failed blocked
+check_case stop_failed blocked

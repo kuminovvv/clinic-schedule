@@ -6,17 +6,18 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/s
 type Props = {
   procedure: Procedure
   procedures: Procedure[]
-  onChange: (id: string) => void
+  onChangeAction: (id: string) => void
 }
 
-export const CatalogPrerequisiteSelect = ({procedure, procedures, onChange}: Props) => {
-  const relaxing = procedures.filter((candidate) => candidate.isRelaxing && candidate.id !== procedure.id)
+export const CatalogPrerequisiteSelect = (props: Props) => {
+  const {procedure, procedures, onChangeAction} = props
+  const relaxing = procedures.filter((candidate) => candidate.isRelaxing && !candidate.isOptional && candidate.id !== procedure.id)
   const selected = relaxing.find((candidate) => candidate.id === procedure.defaultPrerequisiteId)
-  if (procedure.isRelaxing) return <span className="text-sm text-slate-400">—</span>
+  if (procedure.isRelaxing || procedure.isOptional) return <span className="text-sm text-slate-400">—</span>
 
   return (
     <Select value={procedure.defaultPrerequisiteId || "none"} onValueChange={(value) => {
-      if (value) onChange(value === "none" ? "" : value)
+      if (value) onChangeAction(value === "none" ? "" : value)
     }}>
       <SelectTrigger
         aria-label={`Подготовительная расслабляющая для ${procedure.name}`}
