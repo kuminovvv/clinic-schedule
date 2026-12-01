@@ -149,13 +149,36 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 			// The actual booked resource is a snapshot, not a new booking.
 			room = booked
 		}
-		if offset < plan.StartOffset || offset >= plan.StartOffset+plan.StayDays || absences[n][s.start.Format("2006-01-02")] || !config.allowsAppointment(s.start, s.end) || !gridAligned || s.end.Sub(s.start) != time.Duration(p.DurationMinutes+p.PreparationMinutes)*time.Minute || !sameRoomOrEmpty(a.Room, room) {
-			return 0, 0, fmt.Errorf("patient %d, %s at %s: invalid stay, work window, duration, room or time step", n, p.Name, a.StartAt)
+		if offset < plan.StartOffset || offset >= plan.StartOffset+plan.StayDays {
+			return 0, 0, fmt.Errorf("patient %d, %s: appointment is outside patient treatment period", n, p.Name)
+		}
+		if absences[n][s.start.Format("2006-01-02")] {
+			return 0, 0, fmt.Errorf("patient %d: patient is absent on this date", n)
+		}
+		if !config.allowsAppointment(s.start, s.end) {
+			return 0, 0, fmt.Errorf("patient %d, %s: appointment is outside organization hours or overlaps a closure", n, p.Name)
+		}
+		if !gridAligned {
+			return 0, 0, fmt.Errorf("patient %d, %s: course appointment start must match calendar time step", n, p.Name)
+		}
+		if s.end.Sub(s.start) != time.Duration(p.DurationMinutes+p.PreparationMinutes)*time.Minute {
+			return 0, 0, fmt.Errorf("patient %d, %s: course appointment duration must match catalog: %d minutes including preparation", n, p.Name, p.DurationMinutes+p.PreparationMinutes)
+		}
+		if !sameRoomOrEmpty(a.Room, room) {
+			return 0, 0, fmt.Errorf("patient %d, %s: course appointment room must match catalog", n, p.Name)
 		}
 		for _, other := range slots {
 			samePatient := other.patient != nil && *other.patient == n && (other.sourcePlanDate == "" || other.sourcePlanDate == key)
-			if s.start.Before(other.end) && s.end.After(other.start) && (other.patient == nil || samePatient || sameRoom(s.room, other.room)) {
-				return 0, 0, fmt.Errorf("patient %d, %s at %s overlaps %s at %s", n, p.Name, a.StartAt, other.procedureID, other.start)
+			if s.start.Before(other.end) && s.end.After(other.start) {
+				if other.patient == nil {
+					return 0, 0, fmt.Errorf("patient %d, %s: appointment overlaps a calendar blocking event", n, p.Name)
+				}
+				if samePatient {
+					return 0, 0, fmt.Errorf("patient %d, %s: patient time is already occupied", n, p.Name)
+				}
+				if sameRoom(s.room, other.room) {
+					return 0, 0, fmt.Errorf("patient %d, %s: room %q is already occupied", n, p.Name, s.room)
+				}
 			}
 		}
 		slots = append(slots, s)

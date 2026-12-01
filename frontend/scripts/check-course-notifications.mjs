@@ -11,6 +11,7 @@ import {verifyCalendarCourseLink} from "./check-calendar-course-link.mjs"
 import {verifyScheduleFeedback} from "./check-schedule-feedback.mjs"
 import {verifyFrequencyToast} from "./check-frequency-toast.mjs"
 import {verifyGenerationGuards} from "./check-generation-guards.mjs"
+import {verifyScheduleDraft} from "./check-schedule-draft.mjs"
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 const docker = (...args) => execFileSync("docker", args, {encoding: "utf8"}).trim()
@@ -207,6 +208,9 @@ try {
   const browser = await chromium.launch({headless: true,
     ...(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {})})
   try {
+    if (process.argv.includes("--draft-only")) {
+      await verifyScheduleDraft(browser, base)
+    } else {
     await verifyCalendarCourseLink(browser, base)
     await verifyFrequencyToast(browser, base)
     await verifyScheduleFeedback(browser, base)
@@ -215,6 +219,8 @@ try {
       await verify(browser, base, mode)
     }
     await verifyAlternatives(browser, base)
+    await verifyScheduleDraft(browser, base)
+    }
   } finally {
     await browser.close()
   }

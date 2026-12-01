@@ -1,4 +1,5 @@
 import type {UnscheduledDetail} from "./schedule-feedback"
+import {explainDraftError} from "./draft-error-messages"
 
 export type ApiFailure = {
   status?: number
@@ -26,6 +27,8 @@ export const explainApiError = ({status, reason = "", path, method, unscheduledC
   const isAppointment = path.startsWith("/v1/appointments")
   const isSettings = path.startsWith("/v1/calendar-settings")
   const isAbsence = path.startsWith("/v1/patient-absences")
+  const draftError = explainDraftError({status, reason, path, method})
+  if (draftError) return draftError
 
   if (message === "invalid response body") {
     return {type: "error", title: "Не удалось прочитать полученные данные", description: "Попробуйте повторить действие. Если проблема останется, обратитесь к ответственному сотруднику."}

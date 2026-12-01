@@ -158,12 +158,12 @@ export const useSchedulePatients = ({procedures, catalogRevision, initialPlan, d
         }))
     }
     const validPlans = planIssue === null
-    const {changeCourseDate, flushPlanSaves, submit, feedback, confirmGeneration} = useScheduleGeneration({
+    const {changeCourseDate, flushPlanSaves, submit, feedback, confirmGeneration, openDraft} = useScheduleGeneration({
         plans, procedureDrafts, saveProcedureDrafts, selectedPatientNumber, dateKey,
         validProcedures, validPlans, planIssue, isGenerating, setIsGenerating, setSaveError,
         planConflictRef, setPlanConflict, procedureSaveFailed, flushProcedureSaves,
         planSaveQueue, planSaveTimerRef: planSaveTimer, lastSavedPlan, savePlanDraft,
     })
 
-    return {plans, procedureDrafts, selectedPatientNumber, setSelectedPatientNumber, saveError: saveError || procedureSaveError, procedureSaveError, procedureSaving, catalogConflict, retryProcedureSave, planIssue, planIssues, planConflict, isGenerating, addPatient, removePatient, changeSeverity, changeTreatmentRange, changeProcedureCount, changeProcedurePrerequisite, toggleProcedure, updateProcedure, addProcedure, removeProcedure, validProcedures, validPlans, flushProcedureSaves, flushPlanSaves, changeCourseDate, submit, feedback, confirmGeneration}
+    return {plans, procedureDrafts, selectedPatientNumber, setSelectedPatientNumber, saveError: saveError || procedureSaveError, procedureSaveError, procedureSaving, catalogConflict, retryProcedureSave, planIssue, planIssues, planConflict, isGenerating, addPatient, removePatient, changeSeverity, changeTreatmentRange, changeProcedureCount, changeProcedurePrerequisite, toggleProcedure, updateProcedure, addProcedure, removeProcedure, validProcedures, validPlans, flushProcedureSaves, flushPlanSaves, changeCourseDate, submit, feedback, confirmGeneration, openDraft}
 }

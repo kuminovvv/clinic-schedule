@@ -15,6 +15,9 @@ const verifyMalformedPreview = async (browser, base) => {
     {scheduledCount: 0}, {scheduledCount: "2"}, {unscheduledCount: 1},
     {searchStatus: "infeasible", unscheduledCount: 1, optionalScheduledCount: 0, optionalSkippedCount: 2},
     {searchStatus: "search_exhausted", unscheduledCount: 1},
+    {draftBasis: "a".repeat(64), draftProtected:{mandatory:0,optional:0}},
+    {draftBasis: "invalid", draftProtected:{mandatory:2,optional:1}},
+    {draftBasis: "a".repeat(64), draftProtected:{mandatory:2,optional:0}},
   ]
   let response = complete
   page.on("pageerror", error => errors.push(error.message))
@@ -35,6 +38,7 @@ const verifyMalformedPreview = async (browser, base) => {
       const panel = page.locator('[data-slot="sheet-content"]')
       await panel.getByRole("heading", {name: "Не удалось прочитать полученные данные"}).waitFor()
       assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
+      assert.equal(await panel.getByRole("button", {name: "Редактировать расписание вручную", exact: true}).count(), 0)
       await panel.getByRole("button", {name: "Закрыть", exact: true}).click()
       await panel.waitFor({state: "hidden"})
       assert.equal(new URL(page.url()).pathname, "/schedule/patients")

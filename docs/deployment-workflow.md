@@ -33,7 +33,7 @@ bash /opt/clinic-schedule/.releases/v1.0.0/deploy.sh v1.0.0
 
 Do not re-point an existing Git tag; make a new release tag for code changes. A deployment rollback only changes containers and configuration. Database migrations that already ran are **not** reversed. Keep external database backups before schema-changing releases.
 
-### Compatibility boundary: migrations 018 and 019
+### Compatibility boundary: migrations 018, 019 and 020
 
 Migration 018 adds optional procedures and appointment classification; migration 019 adds alternative prerequisites without changing existing single prerequisites. Older backends cannot preserve the new semantics. Once either feature is used, do **not** run an older release script or start a backend without support for these features. Roll forward with a compatible build instead. The new deploy script refuses automatic rollback whenever optional flags or alternatives exist (or the database/writer check fails), does not restart the old writers and retains the configuration backup. This is intentionally conservative even when the previous version might support both features.
 
@@ -51,5 +51,7 @@ SELECT NOT EXISTS (
 ```
 
 Only a successful `t` result permits consideration of a backend predating these features. A false result or a failed check prohibits that downgrade. A database restore is a separate, explicitly authorized recovery operation and can discard subsequent writes. Do not drop columns, convert alternatives to single prerequisites, or restore over a live database automatically.
+
+Migration 020 adds persistent schedule drafts. Older backends cannot edit or resume them and may erase them through course deletion. The automatic rollback guard additionally checks `SELECT to_regclass('public.schedule_drafts') IS NOT NULL;`. If the result is `t`, it requires a successful `t` from `SELECT NOT EXISTS (SELECT 1 FROM schedule_drafts);` before permitting rollback. For manual downgrade perform these checks with both writers stopped; a failed check or an existing draft prohibits downgrade. Do not discard drafts solely to allow rollback without explicit approval.
 
 GHCR tags are treated as write-once by this pipeline. They are not inherently content-addressed or protected against changes made outside this workflow. For stronger guarantees, configure GitHub tag rulesets and GHCR package access restrictions.

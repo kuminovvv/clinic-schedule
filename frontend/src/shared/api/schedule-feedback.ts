@@ -1,3 +1,5 @@
+import {parseDraftSeed, type DraftSeed} from "./draft-placement"
+
 export type UnscheduledDetail = {
   patientNumber: number
   procedureId?: string
@@ -29,6 +31,7 @@ export type SchedulePreview = ScheduleReport & {
   optionalRequestedCount: number
   optionalScheduledCount: number
   optionalSkippedCount: number
+  draftSeed?: DraftSeed
 }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -60,6 +63,18 @@ export const readUnscheduledDetails = (value: unknown): UnscheduledDetail[] => {
   })
 }
 
+// Unlike legacy text feedback, a draft remainder is actionable data. Do not
+// silently discard invalid rows or synthesize missing identifiers.
+export const parseExactUnscheduledDetails = (value: unknown, count: number): UnscheduledDetail[] | undefined => {
+  if (!Array.isArray(value)) return undefined
+  const details = readUnscheduledDetails(value)
+  if (details.length !== value.length || details.some(item => !item.procedureId?.trim() || !item.procedureName.trim()) ||
+      details.reduce((sum, item) => sum + item.missingCount, 0) !== count ||
+      new Set(details.map(item => JSON.stringify([item.patientNumber, item.procedureId]))).size !== details.length ||
+      value.some(item => !isRecord(item) || item.scheduledCount !== Number(item.requestedCount) - Number(item.missingCount))) return undefined
+  return details
+}
+
 export const parseSchedulePreview = (value: unknown): SchedulePreview | undefined => {
   if (!isRecord(value)) return undefined
   const searchStatus = readSearchStatus(value.searchStatus)
@@ -79,9 +94,17 @@ export const parseSchedulePreview = (value: unknown): SchedulePreview | undefine
   if (warnings.length !== value.warnings.length) return undefined
   const infeasibilityProof = typeof value.infeasibilityProof === "string" ? value.infeasibilityProof : undefined
   if (searchStatus === "infeasible" && !infeasibilityProof?.trim()) return undefined
+  // Older compatible servers may omit the draft contract altogether.
+  // A malformed advertised contract must never become a valid confirmation.
+  const draftSeed = value.draftBasis === undefined ? undefined
+    : parseDraftSeed(value.draftBasis, value.appointments, value.draftProtected, scheduledCount, optionalScheduledCount)
+  const details = value.draftBasis === undefined ? readUnscheduledDetails(value.unscheduledDetails)
+    : parseExactUnscheduledDetails(value.unscheduledDetails, unscheduledCount)
+  if (value.draftBasis !== undefined && (!draftSeed || scheduledCount + unscheduledCount > 3000 || !details)) return undefined
   return {
     searchStatus, scheduledCount, unscheduledCount, warnings, infeasibilityProof,
     optionalRequestedCount, optionalScheduledCount, optionalSkippedCount,
-    unscheduledDetails: readUnscheduledDetails(value.unscheduledDetails),
+    unscheduledDetails: details,
+    draftSeed,
   }
 }

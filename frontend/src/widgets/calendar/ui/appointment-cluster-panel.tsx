@@ -11,6 +11,7 @@ export type AppointmentCluster = {
 }
 
 type AppointmentClusterPanelProps = {
+  draftMode?: {canEdit: (appointment: Appointment) => boolean; isBusy: boolean}
   cluster: AppointmentCluster | null
   onClose: () => void
   onEdit: (appointment: Appointment) => void
@@ -22,7 +23,7 @@ type AppointmentClusterPanelProps = {
 const timeLabel = (date: string) => date.slice(11, 16)
 
 export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => {
-  const {cluster, onClose, onEdit, onStartDrag, onCreate, onAssignProcedure} = props
+  const {cluster, onClose, onEdit, onStartDrag, onCreate, onAssignProcedure, draftMode} = props
   useEffect(() => {
     if (!cluster) return
     const handlePointer = (event: PointerEvent) => {
@@ -66,7 +67,7 @@ export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => 
       <div className="mb-2 flex items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold">{cluster.appointments.length} сеансов в группе</h3>
-          <p className="text-xs text-slate-600">Потяните «Перетащить» на свободное время календаря.</p>
+          <p className="text-xs text-slate-600">{draftMode ? "Доступные обязательные сеансы можно перенести. Остальные — только просмотр." : "Потяните «Перетащить» на свободное время календаря."}</p>
         </div>
         <Button aria-label="Закрыть список" className="size-7 shrink-0 rounded-md" onClick={onClose} size="icon" type="button" variant="ghost">×</Button>
       </div>
@@ -84,20 +85,22 @@ export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => 
                 {appointment.room ? ` · Каб. ${appointment.room}` : ""}
               </span>
             </button>
-            {appointment.status !== "cancelled" && (
+            {appointment.status !== "cancelled" && (!draftMode || draftMode.canEdit(appointment)) && (
               <Button
                 aria-label={`Перетащить ${appointment.title}`}
                 className="h-8 shrink-0 cursor-grab touch-none rounded-md px-2 text-xs active:cursor-grabbing"
                 onPointerDown={(event) => onStartDrag(event, appointment)}
+                disabled={draftMode?.isBusy}
                 title="Удерживайте и перетащите на нужный день и время"
                 type="button"
                 variant="outline"
               >Перетащить</Button>
             )}
+            {draftMode && !draftMode.canEdit(appointment) && <span className="text-xs text-slate-500">Только просмотр</span>}
           </div>
         ))}
       </div>
-      <div className="mt-3 grid shrink-0 gap-2 border-t border-slate-100 pt-3">
+      {!draftMode && <div className="mt-3 grid shrink-0 gap-2 border-t border-slate-100 pt-3">
         <div className="grid max-h-[min(12rem,35dvh)] gap-2 overflow-y-auto">
           {courseAppointments.map((appointment) => (
             <Button className="h-auto min-h-9 rounded-lg text-xs whitespace-normal" key={appointment.sourcePlanDate} onClick={() => onAssignProcedure(appointment, cluster.day)} type="button" variant="outline">
@@ -109,7 +112,7 @@ export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => 
         <Button className="h-9 rounded-lg text-xs" onClick={() => onCreate(first)} type="button" variant="ghost">
           Новая отдельная запись
         </Button>
-      </div>
+      </div>}
     </section>,
     document.body,
   )
