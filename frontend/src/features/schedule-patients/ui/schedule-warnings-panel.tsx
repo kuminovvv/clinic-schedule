@@ -14,6 +14,7 @@ type ScheduleWarningsPanelProps = {
   validationWarnings: string[]
   onOpenChangeAction: (open: boolean) => void
   onConfirmAction: () => void
+  onOpenDraftAction: () => void
 }
 
 export const ScheduleWarningsPanel = (props: ScheduleWarningsPanelProps) => {
@@ -26,11 +27,14 @@ export const ScheduleWarningsPanel = (props: ScheduleWarningsPanelProps) => {
     validationWarnings,
     onOpenChangeAction,
     onConfirmAction,
+    onOpenDraftAction,
   } = props
   const currentReport = stale ? undefined : report
   const warnings = [...new Set([...validationWarnings, ...(currentReport?.warnings ?? [])])]
   const issueCount = countScheduleIssues(currentReport, warnings)
   const canConfirm = currentReport?.kind === "confirmation" && !validationWarnings.length && !blocked
+  const canOpenDraft = Boolean(currentReport?.draftSeed) && !validationWarnings.length && !blocked &&
+    (currentReport?.kind === "incomplete" || currentReport?.kind === "confirmation")
   const title = currentReport?.title ?? (stale ? "Результат расчёта устарел" : "Проверьте назначения пациентов")
   const description = currentReport?.description ?? (stale
     ? "Назначения или каталог изменились. Запустите расчёт ещё раз, чтобы получить актуальный результат."
@@ -58,6 +62,10 @@ export const ScheduleWarningsPanel = (props: ScheduleWarningsPanelProps) => {
         </div>
         <SheetFooter className="border-t">
           {canConfirm && <Button disabled={busy} onClick={onConfirmAction} type="button">{busy ? "Сохраняем…" : "Продолжить"}</Button>}
+          {canOpenDraft && <>
+            <Button disabled={busy} onClick={onOpenDraftAction} type="button" variant="outline">Редактировать расписание вручную</Button>
+            <p className="text-xs text-muted-foreground">Откроется черновик. Сохранённое расписание не изменится.</p>
+          </>}
           <Button variant="outline" onClick={() => onOpenChangeAction(false)} type="button">{canConfirm ? "Вернуться к назначениям" : "Закрыть"}</Button>
         </SheetFooter>
       </SheetContent>

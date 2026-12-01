@@ -9,6 +9,7 @@ export type Appointment = {
   color: AppointmentColor
   status?: "scheduled" | "cancelled"
   generatedByPlanner?: boolean
+  manuallyModified?: boolean
   patientNumber?: number
   procedureId?: string
   sourcePlanDate?: string

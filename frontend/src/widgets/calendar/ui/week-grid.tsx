@@ -12,6 +12,11 @@ import {AppointmentClusterPanel, type AppointmentCluster} from "./appointment-cl
 import {getPatientColorStyle} from "./patient-colors"
 
 type WeekGridProps = {
+    draftMode?: {
+        canEdit: (appointment: Appointment) => boolean
+        onDropRemainder: (key: string, start: Date) => void
+        isBusy: boolean
+    }
     date: Date
     selectedDay: Date
     appointments: Appointment[]
@@ -114,6 +119,7 @@ function layoutOverlappingAppointments(appointments: Appointment[]) {
 }
 
 export function WeekGrid({
+                             draftMode,
                              date,
                              selectedDay,
                              appointments,
@@ -219,7 +225,8 @@ export function WeekGrid({
         explicitGrabOffset?: number,
         captureTarget: Element = event.currentTarget,
     ) => {
-        if (appointment.status === "cancelled" || event.button !== 0) return
+        if (appointment.status === "cancelled" || event.button !== 0 ||
+            (draftMode && (draftMode.isBusy || !draftMode.canEdit(appointment) || mode !== "move"))) return
         event.preventDefault()
         event.stopPropagation()
         const bounds = event.currentTarget.getBoundingClientRect()
@@ -451,9 +458,26 @@ export function WeekGrid({
                             <div
                                 className="relative grid grid-flow-row bg-slate-200"
                                 data-calendar-day={dayKey}
+                                onDragOver={draftMode && !draftMode.isBusy ? (event) => {
+                                    if (event.dataTransfer.types.includes("application/x-clinic-draft-remainder")) {
+                                        event.preventDefault()
+                                        event.dataTransfer.dropEffect = "move"
+                                    }
+                                } : undefined}
+                                onDrop={draftMode && !draftMode.isBusy ? (event) => {
+                                    const key = event.dataTransfer.getData("application/x-clinic-draft-remainder")
+                                    if (!key) return
+                                    event.preventDefault()
+                                    const minutes = displayStartHour * 60 + Math.floor((event.clientY - event.currentTarget.getBoundingClientRect().top) / hourHeight * 60 / timeStepMinutes) * timeStepMinutes
+                                    if (minutes < displayStartHour * 60 || minutes >= displayEndHour * 60) return
+                                    const start = new Date(day)
+                                    start.setHours(0, minutes, 0, 0)
+                                    draftMode.onDropRemainder(key, start)
+                                } : undefined}
                                 key={dayKey}
                                 style={{gridTemplateRows: `repeat(${hours.length}, ${hourHeight - 1}px)`, rowGap: 1, paddingBottom: 1}}
                                 onPointerDown={(event) => {
+                                    if (draftMode) return
                                     if (!(event.target instanceof HTMLElement) || !event.target.closest("[data-calendar-slot]")) return
                                     const slot = event.target.closest<HTMLElement>("[data-calendar-slot]")
                                     const slotMinutes = Number(slot?.dataset.calendarSlot)
@@ -519,7 +543,7 @@ export function WeekGrid({
                                     const slot = new Date(day)
                                     slot.setHours(hour, 0, 0, 0)
                                     const slotMinutes = hour * 60
-                                    const unavailable = !Array.from({length: Math.ceil(60 / timeStepMinutes)}, (_, index) => {
+                                    const unavailable = draftMode ? draftMode.isBusy : !Array.from({length: Math.ceil(60 / timeStepMinutes)}, (_, index) => {
                                         const start = new Date(slot)
                                         start.setMinutes(index * timeStepMinutes)
                                         return canScheduleAt(workWeek, start, new Date(start.getTime() + 50 * 60_000))
@@ -527,7 +551,7 @@ export function WeekGrid({
                                     return (
                                         <Button
                                             data-calendar-slot={slotMinutes}
-                                            aria-label={`Создать запись: ${dayKey}, ${timeLabel(slot)}`}
+                                            aria-label={`${draftMode ? "Выбрать время" : "Создать запись"}: ${dayKey}, ${timeLabel(slot)}`}
                                             className={`block w-full rounded-none border-0 text-left transition-colors ${unavailable ? "cursor-not-allowed bg-slate-50 disabled:opacity-100" : "bg-white hover:bg-blue-50/70"}`}
                                             disabled={unavailable}
                                             key={hour}
@@ -541,7 +565,7 @@ export function WeekGrid({
                                                 const minutes = Math.floor(offset / timeStepMinutes) * timeStepMinutes
                                                 const selected = new Date(slot)
                                                 selected.setMinutes(minutes)
-                                                if (!canScheduleAt(workWeek, selected, new Date(selected.getTime() + 50 * 60_000))) {
+                                                if (!draftMode && !canScheduleAt(workWeek, selected, new Date(selected.getTime() + 50 * 60_000))) {
                                                     onInvalidSelection("Выберите время в рабочие часы без перерывов.")
                                                     return
                                                 }
@@ -640,8 +664,9 @@ export function WeekGrid({
                                                     {timeLabel(displayedStart)} – {timeLabel(displayedEnd)}
                                                 </span>
                                                 {appointment.room && <span className="block truncate text-[10px] opacity-80">Каб. {appointment.room}</span>}
+                                                {draftMode && !draftMode.canEdit(appointment) && <span className="block truncate text-[10px] opacity-80">Только просмотр</span>}
                                             </span>
-                                            {appointment.status !== "cancelled" && (
+                                            {!draftMode && appointment.status !== "cancelled" && (
                                                 <>
                                                     <span
                                                         aria-hidden="true"
@@ -709,7 +734,11 @@ export function WeekGrid({
             </div>
         </div>
         <AppointmentClusterPanel
-            cluster={selectedCluster}
+            cluster={draftMode && selectedCluster &&
+                (!days.some(day => formatDateKey(day) === selectedCluster.day) ||
+                    selectedCluster.appointments.some(item => !appointments.some(current => current.id === item.id && current.startAt === item.startAt && current.endAt === item.endAt)))
+                ? null : selectedCluster}
+            draftMode={draftMode}
             onClose={() => setSelectedCluster(null)}
             onEdit={(appointment) => {
                 setSelectedCluster(null)

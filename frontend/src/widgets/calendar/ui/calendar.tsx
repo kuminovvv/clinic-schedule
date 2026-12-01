@@ -20,6 +20,8 @@ import {ClearScheduleDialog} from "./clear-schedule-dialog"
 import {usePageDrivenScroll} from "@/shared/lib/hooks/use-page-driven-scroll"
 import {WeekGrid} from "./week-grid"
 import {useRelaxingProcedures} from "./use-relaxing-procedures"
+import {CalendarCourseStatus} from "./calendar-course-status"
+import type {DraftSummary} from "@/shared/api/schedule-draft"
 
 type DialogState = {
     initialStartAt: string
@@ -57,10 +59,12 @@ function getDefaultStart(date: Date, currentTime: Date, week: WorkDay[]) {
     return null
 }
 
-export function Calendar({initialDateKey, initialAppointments, initialSettings}: {
+export function Calendar({initialDateKey, initialAppointments, initialSettings, drafts, incomplete}: {
     initialDateKey: string;
     initialAppointments: Appointment[];
     initialSettings: CalendarSettings
+    drafts?: DraftSummary[]
+    incomplete?: DraftSummary[]
 }) {
     const router = useRouter()
     const [selectedDate, setSelectedDate] = useState<Date>(() => parseDateKey(initialDateKey) ?? new Date())
@@ -258,6 +262,7 @@ export function Calendar({initialDateKey, initialAppointments, initialSettings}:
                             setSelectedDay(today)
                         }}
                     />
+                    <CalendarCourseStatus drafts={drafts} incomplete={incomplete}/>
                     <div
                         className="min-h-0 flex-1 overflow-hidden"
                         id="calendar-appointments-panel"

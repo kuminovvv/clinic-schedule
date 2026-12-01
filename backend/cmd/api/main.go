@@ -87,11 +87,16 @@ type dayPlan struct {
 }
 
 type scheduleRequest struct {
-	Date    string `json:"date"`
-	Preview bool   `json:"preview,omitempty"`
+	Date    string        `json:"date"`
+	Preview bool          `json:"preview,omitempty"`
+	Draft   *draftSeed    `json:"draft,omitempty"`
+	Edit    *draftEdit    `json:"-"`
+	Publish *draftPublish `json:"-"`
 }
 
 type scheduleResponse struct {
+	DraftBasis             string                 `json:"draftBasis,omitempty"`
+	DraftProtected         *draftProtectedCounts  `json:"draftProtected,omitempty"`
 	SearchStatus           string                 `json:"searchStatus,omitempty"`
 	InfeasibilityProof     string                 `json:"infeasibilityProof,omitempty"`
 	Appointments           []appointment          `json:"appointments"`
@@ -206,8 +211,13 @@ func main() {
 	mux.HandleFunc("GET /v1/calendar-settings", api.getSettings)
 	mux.HandleFunc("PUT /v1/calendar-settings", api.saveSettings)
 	mux.HandleFunc("POST /v1/schedules/generate", api.generate)
+	mux.HandleFunc("GET /v1/schedule-drafts", api.getScheduleDraft)
+	mux.HandleFunc("POST /v1/schedule-drafts/edit", api.editScheduleDraft)
+	mux.HandleFunc("POST /v1/schedule-drafts/publish", api.publishScheduleDraft)
+	mux.HandleFunc("DELETE /v1/schedule-drafts", api.discardScheduleDraft)
 	mux.HandleFunc("DELETE /v1/schedules", api.clearSchedules)
 	mux.HandleFunc("GET /v1/schedule-report", api.getScheduleReport)
+	mux.HandleFunc("GET /v1/schedule-reports/incomplete", api.listIncompleteScheduleReports)
 	mux.HandleFunc("GET /v1/patient-absences", api.listPatientAbsences)
 	mux.HandleFunc("POST /v1/patient-absences", api.savePatientAbsence)
 	address := os.Getenv("LISTEN_ADDR")
@@ -584,8 +594,13 @@ func (s *server) clearSchedules(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
-	// Block concurrent schedule writes until the complete reset is committed.
-	if _, err = tx.Exec(ctx, "LOCK TABLE appointments, schedule_reports, day_plans, day_plan_patients, day_plan_items, patient_absences IN ACCESS EXCLUSIVE MODE"); err != nil {
+	// Match the generator's lock order. Draft readers first read the draft
+	// row, then its basis; lock that table before the referenced source tables.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
+		writeError(w, 500, "could not lock room occupancy")
+		return
+	}
+	if _, err = tx.Exec(ctx, "LOCK TABLE schedule_drafts, appointments, schedule_reports, day_plans, day_plan_patients, day_plan_items, patient_absences IN ACCESS EXCLUSIVE MODE"); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not lock schedules")
 		return
 	}
@@ -1286,9 +1301,24 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid work week")
 		return
 	}
-	_, err = s.db.Exec(r.Context(), "UPDATE calendar_settings SET time_step_minutes=$1,display_start_hour=$2,display_end_hour=$3,work_week=$4::jsonb WHERE id=1", value.TimeStepMinutes, value.DisplayStartHour, value.DisplayEndHour, string(weekJSON))
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		writeError(w, 500, "could not start calendar settings update")
+		return
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
+		writeError(w, 500, "could not lock room occupancy")
+		return
+	}
+	_, err = tx.Exec(ctx, "UPDATE calendar_settings SET time_step_minutes=$1,display_start_hour=$2,display_end_hour=$3,work_week=$4::jsonb WHERE id=1", value.TimeStepMinutes, value.DisplayStartHour, value.DisplayEndHour, string(weekJSON))
 	if err != nil {
 		writeError(w, 500, "could not save settings")
+		return
+	}
+	if err = tx.Commit(ctx); err != nil {
+		writeError(w, 409, "calendar settings changed concurrently")
 		return
 	}
 	writeJSON(w, 200, value)
@@ -1449,6 +1479,14 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
+	s.generateCourse(w, r, input)
+}
+
+func (s *server) generateCourse(w http.ResponseWriter, r *http.Request, input scheduleRequest) {
+	if input.Preview && input.Draft != nil {
+		writeError(w, 400, "preview and draft creation are mutually exclusive")
+		return
+	}
 	day, validDate := parseISODate(input.Date)
 	if !validDate {
 		writeError(w, 400, "invalid schedule request")
@@ -1495,6 +1533,68 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	for index := range plan.Plans {
 		arrival, _ := parseISODate(plan.Plans[index].ArrivalDate)
 		plan.Plans[index].StartOffset = int(calendarDayNumber(arrival) - calendarDayNumber(windowStart))
+	}
+	isDraftOperation := input.Draft != nil || input.Edit != nil || input.Publish != nil
+	var basis string
+	if input.Preview || isDraftOperation {
+		basis, err = draftBasis(ctx, tx, input.Date, windowStart, windowEndExclusive)
+		if err != nil {
+			writeError(w, 500, "could not check schedule draft basis")
+			return
+		}
+	}
+	var storedDraft scheduleDraft
+	var identities []appointment
+	var placements []draftPlacement
+	if input.Edit != nil || input.Publish != nil {
+		storedDraft, err = loadScheduleDraft(ctx, tx, input.Date, true)
+		var ref draftReference
+		if input.Edit != nil {
+			ref = input.Edit.draftReference
+		} else {
+			ref = input.Publish.draftReference
+		}
+		if err != nil || storedDraft.ID != ref.ID || storedDraft.Revision != ref.Revision {
+			writeError(w, 409, "schedule draft changed concurrently")
+			return
+		}
+		if storedDraft.basis != basis {
+			writeError(w, 409, "schedule draft basis changed; retry preview")
+			return
+		}
+		if input.Publish != nil && storedDraft.Result.UnscheduledCount > 0 && !input.Publish.ConfirmIncomplete {
+			writeError(w, 409, "incomplete draft requires explicit confirmation")
+			return
+		}
+		placements, identities, err = draftEditPlacements(storedDraft, input.Edit)
+		if err != nil {
+			writeError(w, 422, err.Error())
+			return
+		}
+	} else if input.Draft != nil {
+		placements = input.Draft.Placements
+	} else if !input.Preview {
+		var exists bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schedule_drafts WHERE schedule_date=$1)", input.Date).Scan(&exists); err != nil {
+			writeError(w, 500, "could not check existing schedule draft")
+			return
+		}
+		if exists {
+			writeError(w, 409, "schedule draft already exists")
+			return
+		}
+	}
+	if input.Draft != nil {
+		if basis != input.Draft.Basis {
+			writeError(w, 409, "schedule draft basis changed; retry preview")
+			return
+		}
+	}
+	if input.Draft != nil || input.Edit != nil {
+		if _, err = tx.Exec(ctx, "SAVEPOINT schedule_draft_preview"); err != nil {
+			writeError(w, 500, "could not start schedule draft")
+			return
+		}
 	}
 	if _, err = tx.Exec(ctx, "DELETE FROM appointments WHERE generated_by_planner=true AND manually_modified=false AND (source_plan_date=$1 OR (source_plan_date IS NULL AND start_at >= $1 AND start_at < $2))", day, day.AddDate(0, 0, 1)); err != nil {
 		writeError(w, 500, "could not replace generated schedule")
@@ -1805,24 +1905,50 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	}
 	mandatoryOccupied := withoutCourseAppointments(occupied, protectedExtras)
 	var result scheduleResponse
-	switch os.Getenv("CLINIC_COURSE_OPTIMIZER") {
-	case "fast":
-		result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, nil)
-	case "cp-sat":
-		result, err = createCourseScheduleCP(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
-	default:
-		result, err = createCourseScheduleWithAbsences(windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
-	}
-	if err != nil {
-		writeError(w, 400, err.Error())
-		return
-	}
-	result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	if isDraftOperation {
+		result, err = validatedDraftSeed(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, placements)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		for i, a := range identities {
+			if a.ID != "" {
+				result.Appointments[i].ID = a.ID
+			}
+			result.Appointments[i].ManuallyModified = a.ManuallyModified
+		}
+		if input.Edit != nil && result.SearchStatus == "search_exhausted" {
+			result.SearchStatus = "manual_incomplete"
+		}
+		if input.Publish != nil && result.SearchStatus == "search_exhausted" && storedDraft.Result.SearchStatus == "manual_incomplete" {
+			result.SearchStatus = "manual_incomplete"
+		}
+	} else {
+		switch os.Getenv("CLINIC_COURSE_OPTIMIZER") {
+		case "fast":
+			result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, nil)
+		case "cp-sat":
+			result, err = createCourseScheduleCP(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
+		default:
+			result, err = createCourseScheduleWithAbsences(windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
+		}
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	result.UnscheduledDetails = unscheduledProcedureDetails(plan.Plans, procedureMap, result.Appointments, protectedByProcedure, settingsValue, absences)
+	if isDraftOperation {
+		for _, detail := range result.UnscheduledDetails {
+			result.UnscheduledPatients = append(result.UnscheduledPatients, detail.PatientNumber)
+		}
+		result.UnscheduledPatients = uniqueInts(result.UnscheduledPatients)
+	}
 	result.ScheduledCount += protectedCount
 	result.Warnings = warnings
 	result.OptionalRequestedCount = optionalRequested
@@ -1843,8 +1969,20 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	} else {
 		// An incomplete preview contains only mandatory placements; the old
 		// calendar, including its optional bookings, remains untouched.
-		protectedAppointments = protectedRequired
-		occupied = mandatoryOccupied
+		if input.Publish != nil && len(protectedExtras) > 0 {
+			// Publication must not strand or delete a previously protected
+			// optional appointment, even when the new mandatory graph is incomplete.
+			all := append(append([]appointment(nil), protectedAppointments...), result.Appointments...)
+			_, extras, validationErr := validateCourseAppointments(windowStart, fullPlans, procedureMap, settingsValue, withoutCourseAppointments(occupied, protectedAppointments), absences, all, protectedRoomSnapshots(protectedAppointments), true)
+			if validationErr != nil {
+				writeError(w, 409, "protected optional session does not fit new mandatory schedule: "+validationErr.Error())
+				return
+			}
+			result.OptionalScheduledCount = extras
+		} else {
+			protectedAppointments = protectedRequired
+			occupied = mandatoryOccupied
+		}
 	}
 	if result.UnscheduledCount == 0 && result.OptionalScheduledCount < optionalRequested {
 		additional, extraErr := addOptionalCourseSessions(fullPlans, procedureMap, settingsValue, occupied, result.Appointments, protectedMandatorySlots, protectedOptional, absences)
@@ -1865,10 +2003,39 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Preview {
+		result.DraftBasis = basis
+		result.DraftProtected = &draftProtectedCounts{Mandatory: protectedCount, Optional: result.OptionalScheduledCount}
+		for _, a := range result.Appointments {
+			if a.Optional {
+				result.DraftProtected.Optional--
+			}
+		}
 		writeJSON(w, 200, result)
 		return
 	}
-	if result.UnscheduledCount > 0 {
+	if input.Draft != nil {
+		draft, draftErr := saveNewScheduleDraft(ctx, tx, input.Date, basis, windowStart, windowEndExclusive, result, append(protectedRequired, protectedExtras...))
+		if errors.Is(draftErr, pgx.ErrNoRows) {
+			writeError(w, 409, "schedule draft already exists")
+			return
+		}
+		if draftErr != nil {
+			writeError(w, 409, "could not create schedule draft; retry preview")
+			return
+		}
+		writeJSON(w, 201, draft)
+		return
+	}
+	if input.Edit != nil {
+		draft, draftErr := saveEditedScheduleDraft(ctx, tx, storedDraft, result)
+		if draftErr != nil {
+			writeError(w, 409, "schedule draft changed concurrently")
+			return
+		}
+		writeJSON(w, 200, draft)
+		return
+	}
+	if result.UnscheduledCount > 0 && input.Publish == nil {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"error":                     "some procedures do not fit into patients' treatment periods",
 			"scheduledCount":            result.ScheduledCount,
@@ -1890,8 +2057,8 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		// still run in the same serializable transaction and roll back together.
 		batch := &pgx.Batch{}
 		for _, item := range result.Appointments {
-			batch.Queue("INSERT INTO appointments (id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_procedure_id,room,is_optional) VALUES ($1,$2,$3,$4,$5,$6,'scheduled',true,false,$7,$8,$9,$10,$11)",
-				item.ID, item.Title, item.StartAt, item.EndAt, item.Description, item.Color, item.PatientNumber, input.Date, item.ProcedureID, item.Room, item.Optional)
+			batch.Queue("INSERT INTO appointments (id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_procedure_id,room,is_optional) VALUES ($1,$2,$3,$4,$5,$6,'scheduled',true,$7,$8,$9,$10,$11,$12)",
+				item.ID, item.Title, item.StartAt, item.EndAt, item.Description, item.Color, item.ManuallyModified, item.PatientNumber, input.Date, item.ProcedureID, item.Room, item.Optional)
 		}
 		batchResults := tx.SendBatch(ctx, batch)
 		for range result.Appointments {
@@ -1910,6 +2077,13 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 500, "could not save schedule report")
 		return
+	}
+	if input.Publish != nil {
+		tag, deleteErr := tx.Exec(ctx, "DELETE FROM schedule_drafts WHERE schedule_date=$1 AND id=$2 AND revision=$3", input.Date, storedDraft.ID, storedDraft.Revision)
+		if deleteErr != nil || tag.RowsAffected() != 1 {
+			writeError(w, 409, "schedule draft changed concurrently")
+			return
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		writeError(w, 409, "schedule changed concurrently; retry generation")

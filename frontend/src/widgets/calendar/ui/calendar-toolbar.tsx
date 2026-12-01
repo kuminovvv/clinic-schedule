@@ -13,9 +13,9 @@ type CalendarToolbarProps = {
   date: Date
   onMoveWeek: (offset: number) => void
   onToday: () => void
-  onCreate: () => void
-  onClearSchedule: () => void
-  isClearingSchedule: boolean
+  onCreate?: () => void
+  onClearSchedule?: () => void
+  isClearingSchedule?: boolean
   patientNumbers: number[]
   selectedPatientNumber: number | null
   onSelectPatient: (patientNumber: number | null) => void
@@ -130,16 +130,16 @@ export function CalendarToolbar({ date, onMoveWeek, onToday, onCreate, onClearSc
             </div>
           </Tabs.Root>
         )}
-        <div className="ml-auto flex flex-wrap items-center gap-2 sm:flex-nowrap sm:justify-end">
-          <Button className="h-10 rounded-xl px-3" disabled={isClearingSchedule} onClick={onClearSchedule} type="button" variant="destructive">
+        {(onClearSchedule || onCreate) && <div className="ml-auto flex flex-wrap items-center gap-2 sm:flex-nowrap sm:justify-end">
+          {onClearSchedule && <Button className="h-10 rounded-xl px-3" disabled={isClearingSchedule} onClick={onClearSchedule} type="button" variant="destructive">
             Очистить расписание
-          </Button>
-          <Button className="h-10 rounded-xl bg-blue-600 px-4 text-white hover:bg-blue-700" onClick={onCreate}>
+          </Button>}
+          {onCreate && <Button className="h-10 rounded-xl bg-blue-600 px-4 text-white hover:bg-blue-700" onClick={onCreate}>
             <Plus />
             <span className="hidden sm:inline">Новая запись</span>
             <span className="sm:hidden">Создать</span>
-          </Button>
-        </div>
+          </Button>}
+        </div>}
       </section>
     </div>
   )

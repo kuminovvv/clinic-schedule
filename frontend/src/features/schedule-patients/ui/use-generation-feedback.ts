@@ -2,6 +2,7 @@ import {useState} from "react"
 import {BackendRequestError, sendBackendRequest} from "@/shared/api/backend-client"
 import {explainApiError} from "@/shared/api/error-messages"
 import {parseSchedulePreview, type SchedulePreview} from "@/shared/api/schedule-feedback"
+import type {DraftSeed} from "@/shared/api/draft-placement"
 import {notify} from "@/shared/lib/notifications"
 import {incompleteFeedback, warningDetailsHint, type GenerationFeedback, type VersionedFeedback} from "../model/generation-feedback"
 
@@ -40,10 +41,10 @@ export const useGenerationFeedback = (courseVersion: number, optionalIds: string
     }
   }
   const clear = () => { setNotice(null); setOpen(false); notify.dismiss(resultNoticeId) }
-  const presentIncomplete = (result: SchedulePreview | NonNullable<BackendRequestError["scheduleReport"]>, version: number) => {
+  const presentIncomplete = (result: SchedulePreview | NonNullable<BackendRequestError["scheduleReport"]>, version: number, draftSeed?: DraftSeed) => {
     // Older servers included optional rows in the mandatory remainder.
     const unscheduledDetails = (result.unscheduledDetails ?? []).filter(item => !item.procedureId || !optionalIds.includes(item.procedureId))
-    present(incompleteFeedback({...result, unscheduledDetails}), version)
+    present({...incompleteFeedback({...result, unscheduledDetails}), draftSeed}, version)
   }
   const presentError = (error: unknown, version: number, phase: "preview" | "save") => {
     if (error instanceof BackendRequestError && error.status === 422 && error.scheduleReport && error.unscheduledCount > 0) {

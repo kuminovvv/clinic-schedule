@@ -2,6 +2,7 @@ import {useEffect, useRef} from "react"
 import {useRouter} from "next/navigation"
 import type {Procedure} from "@/entities/procedure"
 import {BackendRequestError} from "@/shared/api/backend-client"
+import {createScheduleDraft} from "@/shared/api/schedule-draft-client"
 import {notify} from "@/shared/lib/notifications"
 import type {PatientPlan} from "../model/types"
 import {notifyGenerationResult, requestSchedule, useGenerationFeedback} from "./use-generation-feedback"
@@ -73,6 +74,28 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     setIsGenerating(true)
     try {
       await finishGeneration(courseVersion)
+    } finally {
+      activeRef.current = false
+      if (mountedRef.current) setIsGenerating(false)
+    }
+  }
+
+  const openDraft = async () => {
+    const report = feedback.notice?.report
+    if (activeRef.current || isGenerating || feedback.stale || !current(courseVersion) ||
+        !validPlans || !validProcedures || !report?.draftSeed ||
+        (report.kind !== "incomplete" && report.kind !== "confirmation")) return
+    activeRef.current = true
+    setIsGenerating(true)
+    try {
+      const {draft, resumed} = await createScheduleDraft(dateKey, report.draftSeed)
+      if (current(courseVersion)) {
+        feedback.clear()
+        if (resumed) notify.info("Открыт существующий черновик", "Загружена последняя сохранённая версия. Предыдущий черновик не перезаписан.")
+        router.push("/schedule/draft?date=" + encodeURIComponent(draft.date))
+      }
+    } catch (error) {
+      if (mountedRef.current) feedback.presentError(error, courseVersion, "preview")
     } finally {
       activeRef.current = false
       if (mountedRef.current) setIsGenerating(false)
@@ -161,12 +184,12 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
       const preview = await requestSchedule(dateKey, true)
       if (!mountedRef.current) return
       if (preview.unscheduledCount > 0) {
-        feedback.presentIncomplete(preview, courseVersion)
+        feedback.presentIncomplete(preview, courseVersion, preview.draftSeed)
         return
       }
       if (preview.warnings?.length) {
         feedback.present({kind: "confirmation", title: "Проверьте ограничения курса",
-          description: "Предварительный расчёт завершён. Ознакомьтесь с предупреждениями перед сохранением.", result: preview, warnings: preview.warnings}, courseVersion)
+          description: "Предварительный расчёт завершён. Ознакомьтесь с предупреждениями перед сохранением.", result: preview, warnings: preview.warnings, draftSeed: preview.draftSeed}, courseVersion)
         return
       }
       if (!current(courseVersion)) {
@@ -182,5 +205,5 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     }
   }
 
-  return {changeCourseDate, flushPlanSaves, submit, feedback, confirmGeneration}
+  return {changeCourseDate, flushPlanSaves, submit, feedback, confirmGeneration, openDraft}
 }

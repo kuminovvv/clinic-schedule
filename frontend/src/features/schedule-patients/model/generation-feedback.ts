@@ -1,10 +1,12 @@
 import type {ScheduleReport, UnscheduledDetail} from "@/shared/api/schedule-feedback"
+import type {DraftSeed} from "@/shared/api/draft-placement"
 
 export type GenerationFeedback = {
   kind: "incomplete" | "confirmation" | "validation" | "error"
   title: string
   description: string
   result?: ScheduleReport
+  draftSeed?: DraftSeed
   warnings: string[]
 }
 
