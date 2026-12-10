@@ -308,6 +308,7 @@ jobs:
           target="${DEPLOY_USER}@${DEPLOY_HOST}"
           remote_dir="/opt/clinic-schedule/.releases/${RELEASE_TAG}"
           ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/clinic_deploy_key")
+          # shellcheck disable=SC2029 # Expand the validated local release path before sending a quoted remote command.
           ssh "${ssh_options[@]}" "$target" "mkdir -p '$remote_dir'"
           scp "${ssh_options[@]}" docker-compose.prod.yml "$target:$remote_dir/docker-compose.prod.yml"
           scp "${ssh_options[@]}" deploy/Caddyfile "$target:$remote_dir/Caddyfile"
