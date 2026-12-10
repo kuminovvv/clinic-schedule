@@ -7,9 +7,6 @@
 !cmd/api/
 cmd/api/**
 !cmd/api/*.go
-!migrations/
-migrations/**
-!migrations/*.sql
 !optimizer/
 optimizer/**
 !optimizer/requirements.txt
@@ -21,7 +18,6 @@ optimizer/**
 !optimizer/cpsat_window_repair.py
 !optimizer/cpsat_preview_repair.py
 !optimizer/cpsat_fairness.py
-!optimizer/cpsat_grid_exact.py
 !deploy/
 deploy/**
 !deploy/cpsat-preview-entrypoint.sh
