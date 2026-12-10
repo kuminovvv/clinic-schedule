@@ -16,16 +16,16 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_DB: clinic_test
+          POSTGRES_DB: clinic_cpsat_preview
           POSTGRES_USER: clinic_test
           POSTGRES_PASSWORD: test_only_password
         ports:
-          - 5432:5432
+          - 55433:5432
         options: >-
-          --health-cmd "pg_isready -U clinic_test -d clinic_test"
+          --health-cmd "pg_isready -U clinic_test -d clinic_cpsat_preview"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      CLINIC_TEST_DATABASE_URL: postgres://clinic_test:test_only_password@127.0.0.1:5432/clinic_test?sslmode=disable
+      CLINIC_TEST_DATABASE_URL: postgres://clinic_test:test_only_password@127.0.0.1:55433/clinic_cpsat_preview?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           for migration in backend/migrations/*.sql; do
             docker exec -i '${{ job.services.postgres.id }}' \
-              psql -X -v ON_ERROR_STOP=1 -U clinic_test -d clinic_test < "$migration"
+              psql -X -v ON_ERROR_STOP=1 -U clinic_test -d clinic_cpsat_preview < "$migration"
           done
       - run: go test -count=1 ./...
         working-directory: backend
