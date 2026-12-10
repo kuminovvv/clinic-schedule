@@ -112,6 +112,10 @@ Only after separate authorization, approved data handling and security review, s
 docker compose -f docker-compose.prod.yml -f deploy/docker-compose.cpsat-shadow.yml --profile cpsat-shadow config --quiet
 ```
 
+When starting only the shadow service, always name the service explicitly:
+`docker compose --env-file .env -f docker-compose.prod.yml -f deploy/docker-compose.cpsat-shadow.yml --profile cpsat-shadow up -d cpsat-shadow`.
+Do not run a broad `up` with both files and the profile: that would also start the unprofiled production services.
+
 Starting an isolated candidate in an approved staging environment is a separate operational action; it must be explicitly authorized. A healthy image on a private network is not authorization for real patient data. `restart: "no"` and the profile ensure it does not start automatically under normal deployment. The shadow guard enforces one request at a time **per container**, not a fleet-wide limit. Review network ACL, TLS gateway, authorization source, audit retention, cancellation and overload monitoring before any clinical use.
 
 ## Monitors and acceptance
