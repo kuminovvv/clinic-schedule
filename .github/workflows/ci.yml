@@ -95,6 +95,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check rollback compatibility guard
         run: bash deploy/scripts/check-rollback.sh
+      - name: Check deployment helper shell syntax
+        run: bash -n deploy/scripts/deploy.sh deploy/scripts/create-demo-accounts.sh deploy/scripts/bootstrap-demo.sh
       - uses: docker/setup-buildx-action@v3
       - name: Validate production Docker Compose
         run: docker compose --env-file .env.production.example -f docker-compose.prod.yml config --quiet
