@@ -14,7 +14,7 @@
 - Standalone resource measurements under a 512 MiB API cap: API peak **425,291,776 bytes**, disposable DB peak **119,463,936 bytes**, OOM/OOM-kill events **0**, group wall time **30.756 s**. The temporary test auth file, database container and internal network were removed. Sanitized evidence: `docs/evidence/cpsat-preview-standalone-rc-20261210.log`.
 - Production Compose, synthetic lab Compose and production-plus-shadow overlay Compose validation: **PASS** using placeholder interpolation only; no services were started by those config checks. The standalone harness separately started only its disposable test database and candidate container.
 - The tag workflow still publishes only the ordinary backend/frontend images; the preview image is not automatically published, promoted or deployed. The release-readiness work is prepared on a separate branch for review; no release tag, GHCR publication or live deployment is performed by this PR. Local image tags are test artifacts, not immutable release artifacts.
-- `docs/CP_SAT_RC_SOURCE_HASHES_20261210.txt` records the 496 in-scope source/test inputs, including the sanitized evidence logs. It is unsigned; use the Git commit and CI provenance for the reviewed source snapshot, not the local image tag, as the release identity.
+- `docs/CP_SAT_RC_SOURCE_HASHES_20261210.txt` records the 494 in-scope source/test inputs, including the sanitized evidence logs. It is unsigned; use the Git commit and CI provenance for the reviewed source snapshot, not the local image tag, as the release identity.
 
 ### Verified release evidence (December 6, 2026)
 
