@@ -316,5 +316,6 @@ jobs:
           scp "${ssh_options[@]}" deploy/scripts/deploy.sh "$target:$remote_dir/deploy.sh"
           # stdin carries the short-lived token securely to docker login --password-stdin.
           # No token is added to remote arguments or retained after the deployment.
+          # shellcheck disable=SC2029 # Pass the validated release path/tag as quoted remote arguments.
           printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" "$target" "bash '$remote_dir/deploy.sh' '$RELEASE_TAG' '$GHCR_USER'"
           echo "Deployed ${RELEASE_TAG} to the VPS." >> "$GITHUB_STEP_SUMMARY"
