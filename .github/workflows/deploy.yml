@@ -201,7 +201,7 @@ jobs:
           set -euo pipefail
           for service in backend frontend; do
             image="ghcr.io/kuminovvv/clinic-schedule-${service}:${RELEASE_TAG}"
-            if docker manifest inspect "$image" >/dev/null 2>&1; then
+            if inspect_output="$(docker manifest inspect "$image" 2>&1)"; then
               docker pull --quiet "$image" >/dev/null
               revision="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
               if [[ "$revision" != "$RELEASE_SHA" ]]; then
@@ -209,8 +209,13 @@ jobs:
                 exit 1
               fi
               echo "${service}_exists=true" >> "$GITHUB_OUTPUT"
-            else
+            elif grep -Eiq 'no such manifest|manifest unknown|name unknown' <<< "$inspect_output"; then
+              echo "Confirmed that $image is not published yet."
               echo "${service}_exists=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::Could not safely inspect $image; refusing to publish over an unverified tag."
+              printf '%s\\n' "$inspect_output" >&2
+              exit 1
             fi
           done
 
