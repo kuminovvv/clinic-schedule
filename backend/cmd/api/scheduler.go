@@ -117,11 +117,23 @@ func createSchedule(day time.Time, input []scheduleTask, procedures map[string]p
 
 func findPatientSlots(dayStart, workEnd time.Time, blocks []timeSlot, tasks []scheduledTask, occupied []timeSlot, stepMinutes, patient int) []timeSlot {
 	var bestSlots []timeSlot
+	// Resource compatibility is invariant across every candidate start.
+	// Compare rooms once per treatment/occupied slot, including Unicode
+	// simple-fold and whitespace rules, before the minute-by-minute search.
+	conflicting := make([][]timeSlot, len(tasks))
+	for i, task := range tasks {
+		for _, slot := range occupied {
+			if slot.patient == nil || *slot.patient == patient ||
+				(task.procedure.Room != "" && sameRoom(slot.room, task.procedure.Room)) {
+				conflicting[i] = append(conflicting[i], slot)
+			}
+		}
+	}
 	for candidate := roundUpToStep(dayStart, dayStart, stepMinutes); candidate.Before(workEnd); candidate = candidate.Add(time.Duration(stepMinutes) * time.Minute) {
 		cursor := candidate
 		shiftedForOccupied := false
 		slots := make([]timeSlot, 0, len(tasks))
-		for _, task := range tasks {
+		for i, task := range tasks {
 			duration := time.Duration(task.procedure.DurationMinutes+task.procedure.PreparationMinutes) * time.Minute
 			// A conflict later in the patient's course must move just this session,
 			// rather than discard sessions that already fit before it. Check all
@@ -138,8 +150,8 @@ func findPatientSlots(dayStart, workEnd time.Time, blocks []timeSlot, tasks []sc
 						conflictEnd = block.end
 					}
 				}
-				for _, slot := range occupied {
-					if (slot.patient == nil || *slot.patient == patient || (task.procedure.Room != "" && sameRoom(slot.room, task.procedure.Room))) && cursor.Before(slot.end) && cursor.Add(duration).After(slot.start) &&
+				for _, slot := range conflicting[i] {
+					if cursor.Before(slot.end) && cursor.Add(duration).After(slot.start) &&
 						(conflictEnd.IsZero() || slot.end.Before(conflictEnd)) {
 						conflictEnd = slot.end
 						conflictWasOccupied = true

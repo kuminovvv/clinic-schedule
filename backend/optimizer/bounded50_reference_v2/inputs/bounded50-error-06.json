@@ -1,0 +1,859 @@
+{
+  "startDate": "2030-03-11",
+  "courseKey": "2030-03-11",
+  "plans": [
+    {
+      "patientNumber": 1,
+      "severity": "low",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-11",
+      "departureDate": "2030-03-27",
+      "stayDays": 17,
+      "procedureCounts": {
+        "planted-306-01": 2,
+        "planted-306-02": 3,
+        "planted-306-03": 2,
+        "planted-306-04": 2,
+        "planted-306-05": 3,
+        "planted-306-06": 1,
+        "planted-306-08": 3
+      }
+    },
+    {
+      "patientNumber": 2,
+      "severity": "medium",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-15",
+      "departureDate": "2030-03-31",
+      "stayDays": 17,
+      "startOffset": 4,
+      "procedureCounts": {
+        "planted-306-01": 1,
+        "planted-306-02": 1,
+        "planted-306-03": 3,
+        "planted-306-04": 2,
+        "planted-306-05": 2,
+        "planted-306-06": 4,
+        "planted-306-07": 2,
+        "planted-306-08": 2
+      }
+    },
+    {
+      "patientNumber": 3,
+      "severity": "high",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-12",
+      "departureDate": "2030-03-28",
+      "stayDays": 17,
+      "startOffset": 1,
+      "procedureCounts": {
+        "planted-306-01": 3,
+        "planted-306-02": 4,
+        "planted-306-03": 2,
+        "planted-306-04": 2,
+        "planted-306-05": 1,
+        "planted-306-06": 5,
+        "planted-306-07": 1,
+        "planted-306-08": 3
+      }
+    },
+    {
+      "patientNumber": 4,
+      "severity": "low",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-11",
+      "departureDate": "2030-03-27",
+      "stayDays": 17,
+      "procedureCounts": {
+        "planted-306-01": 2,
+        "planted-306-02": 2,
+        "planted-306-03": 4,
+        "planted-306-04": 2,
+        "planted-306-05": 4,
+        "planted-306-06": 4,
+        "planted-306-07": 3,
+        "planted-306-08": 2
+      }
+    },
+    {
+      "patientNumber": 5,
+      "severity": "medium",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-16",
+      "departureDate": "2030-04-01",
+      "stayDays": 17,
+      "startOffset": 5,
+      "procedureCounts": {
+        "planted-306-01": 2,
+        "planted-306-02": 2,
+        "planted-306-03": 2,
+        "planted-306-04": 2,
+        "planted-306-05": 1,
+        "planted-306-06": 2,
+        "planted-306-07": 2,
+        "planted-306-08": 2
+      }
+    },
+    {
+      "patientNumber": 6,
+      "severity": "high",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07"
+      ],
+      "arrivalDate": "2030-03-12",
+      "departureDate": "2030-03-28",
+      "stayDays": 17,
+      "startOffset": 1,
+      "procedureCounts": {
+        "planted-306-01": 2,
+        "planted-306-02": 3,
+        "planted-306-03": 4,
+        "planted-306-04": 3,
+        "planted-306-05": 4,
+        "planted-306-06": 2,
+        "planted-306-07": 2
+      }
+    },
+    {
+      "patientNumber": 7,
+      "severity": "low",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-14",
+      "departureDate": "2030-03-30",
+      "stayDays": 17,
+      "startOffset": 3,
+      "procedureCounts": {
+        "planted-306-01": 2,
+        "planted-306-02": 2,
+        "planted-306-03": 1,
+        "planted-306-04": 3,
+        "planted-306-05": 2,
+        "planted-306-06": 2,
+        "planted-306-07": 3,
+        "planted-306-08": 3
+      }
+    },
+    {
+      "patientNumber": 8,
+      "severity": "medium",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-16",
+      "departureDate": "2030-04-01",
+      "stayDays": 17,
+      "startOffset": 5,
+      "procedureCounts": {
+        "planted-306-01": 4,
+        "planted-306-02": 3,
+        "planted-306-03": 2,
+        "planted-306-04": 3,
+        "planted-306-05": 1,
+        "planted-306-06": 3,
+        "planted-306-07": 2,
+        "planted-306-08": 2
+      }
+    },
+    {
+      "patientNumber": 9,
+      "severity": "high",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-15",
+      "departureDate": "2030-03-31",
+      "stayDays": 17,
+      "startOffset": 4,
+      "procedureCounts": {
+        "planted-306-01": 3,
+        "planted-306-02": 2,
+        "planted-306-03": 5,
+        "planted-306-05": 3,
+        "planted-306-06": 3,
+        "planted-306-07": 2,
+        "planted-306-08": 1
+      }
+    },
+    {
+      "patientNumber": 10,
+      "severity": "low",
+      "procedureIds": [
+        "planted-306-01",
+        "planted-306-02",
+        "planted-306-03",
+        "planted-306-04",
+        "planted-306-05",
+        "planted-306-06",
+        "planted-306-07",
+        "planted-306-08"
+      ],
+      "arrivalDate": "2030-03-12",
+      "departureDate": "2030-03-28",
+      "stayDays": 17,
+      "startOffset": 1,
+      "procedureCounts": {
+        "planted-306-01": 3,
+        "planted-306-02": 2,
+        "planted-306-03": 3,
+        "planted-306-04": 1,
+        "planted-306-05": 2,
+        "planted-306-06": 1,
+        "planted-306-07": 3,
+        "planted-306-08": 1
+      }
+    },
+    {
+      "patientNumber": 11,
+      "severity": "medium",
+      "procedureIds": [
+        "bound50-06-p"
+      ],
+      "arrivalDate": "2030-03-11",
+      "departureDate": "2030-03-22",
+      "stayDays": 12,
+      "procedureCounts": {
+        "bound50-06-p": 5
+      }
+    }
+  ],
+  "procedures": {
+    "bound50-06-p": {
+      "id": "bound50-06-p",
+      "name": "Synthetic capacity procedure",
+      "durationMinutes": 10,
+      "preparationMinutes": 10,
+      "isRelaxing": false,
+      "minIntervalDays": 3,
+      "defaultWeeklyCount": 7,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": "КАБИНЕТ 3"
+    },
+    "planted-306-01": {
+      "id": "planted-306-01",
+      "name": "Дыхательная практика",
+      "durationMinutes": 60,
+      "preparationMinutes": 0,
+      "isRelaxing": false,
+      "minIntervalDays": 3,
+      "defaultWeeklyCount": 4,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": "Кабинет 4"
+    },
+    "planted-306-02": {
+      "id": "planted-306-02",
+      "position": 1,
+      "name": "Функциональная гимнастика",
+      "durationMinutes": 30,
+      "preparationMinutes": 20,
+      "isRelaxing": false,
+      "minIntervalDays": 1,
+      "defaultWeeklyCount": 3,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": "Кабинет 1"
+    },
+    "planted-306-03": {
+      "id": "planted-306-03",
+      "position": 2,
+      "name": "Когнитивный тренинг",
+      "durationMinutes": 60,
+      "preparationMinutes": 20,
+      "isRelaxing": false,
+      "minIntervalDays": 2,
+      "defaultWeeklyCount": 5,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": "Кабинет 3"
+    },
+    "planted-306-04": {
+      "id": "planted-306-04",
+      "position": 3,
+      "name": "Мелкая моторика",
+      "durationMinutes": 40,
+      "preparationMinutes": 10,
+      "isRelaxing": false,
+      "minIntervalDays": 3,
+      "defaultWeeklyCount": 5,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": " кабинет 1 "
+    },
+    "planted-306-05": {
+      "id": "planted-306-05",
+      "position": 4,
+      "name": "Индивидуальная реабилитация",
+      "durationMinutes": 50,
+      "preparationMinutes": 10,
+      "isRelaxing": false,
+      "minIntervalDays": 3,
+      "defaultWeeklyCount": 3,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": "Кабинет 4"
+    },
+    "planted-306-06": {
+      "id": "planted-306-06",
+      "position": 5,
+      "name": "Логопедическая практика",
+      "durationMinutes": 60,
+      "preparationMinutes": 0,
+      "isRelaxing": false,
+      "minIntervalDays": 2,
+      "defaultWeeklyCount": 3,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": "Кабинет 4"
+    },
+    "planted-306-07": {
+      "id": "planted-306-07",
+      "position": 6,
+      "name": "Тренировка равновесия",
+      "durationMinutes": 20,
+      "preparationMinutes": 20,
+      "isRelaxing": false,
+      "minIntervalDays": 3,
+      "defaultWeeklyCount": 4,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": "Кабинет 1"
+    },
+    "planted-306-08": {
+      "id": "planted-306-08",
+      "position": 7,
+      "name": "Упражнения на внимание",
+      "durationMinutes": 50,
+      "preparationMinutes": 20,
+      "isRelaxing": false,
+      "minIntervalDays": 2,
+      "defaultWeeklyCount": 5,
+      "defaultPrerequisiteId": "",
+      "isOptional": false,
+      "room": " кабинет 1 "
+    }
+  },
+  "settings": {
+    "timeStepMinutes": 10,
+    "displayStartHour": 0,
+    "displayEndHour": 0,
+    "workWeek": [
+      {
+        "weekday": 1,
+        "open": true,
+        "start": "09:00",
+        "end": "16:00",
+        "breaks": [
+          {
+            "id": "lunch",
+            "name": "Обед",
+            "start": "13:00",
+            "end": "14:00"
+          }
+        ]
+      },
+      {
+        "weekday": 2,
+        "open": true,
+        "start": "09:00",
+        "end": "16:00",
+        "breaks": [
+          {
+            "id": "lunch",
+            "name": "Обед",
+            "start": "13:00",
+            "end": "14:00"
+          }
+        ]
+      },
+      {
+        "weekday": 3,
+        "open": true,
+        "start": "09:00",
+        "end": "16:00",
+        "breaks": [
+          {
+            "id": "lunch",
+            "name": "Обед",
+            "start": "13:00",
+            "end": "14:00"
+          }
+        ]
+      },
+      {
+        "weekday": 4,
+        "open": true,
+        "start": "09:00",
+        "end": "16:00",
+        "breaks": [
+          {
+            "id": "lunch",
+            "name": "Обед",
+            "start": "13:00",
+            "end": "14:00"
+          }
+        ]
+      },
+      {
+        "weekday": 5,
+        "open": true,
+        "start": "09:00",
+        "end": "16:00",
+        "breaks": [
+          {
+            "id": "lunch",
+            "name": "Обед",
+            "start": "13:00",
+            "end": "14:00"
+          }
+        ]
+      },
+      {
+        "weekday": 6,
+        "open": false,
+        "start": "09:00",
+        "end": "16:00",
+        "breaks": []
+      },
+      {
+        "weekday": 7,
+        "open": false,
+        "start": "09:00",
+        "end": "16:00",
+        "breaks": []
+      }
+    ]
+  },
+  "occupied": [
+    {
+      "startAt": "2030-03-11T09:10",
+      "endAt": "2030-03-11T10:30",
+      "patientNumber": 1,
+      "procedureId": "planted-306-03",
+      "sourcePlanDate": "2030-03-11",
+      "room": "Кабинет 3"
+    },
+    {
+      "startAt": "2030-03-11T09:00",
+      "endAt": "2030-03-11T09:10",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-11T09:50",
+      "endAt": "2030-03-11T10:50",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-11T12:50",
+      "endAt": "2030-03-11T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-11T15:10",
+      "endAt": "2030-03-11T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-12T09:00",
+      "endAt": "2030-03-12T09:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-12T11:00",
+      "endAt": "2030-03-12T12:10",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-12T14:00",
+      "endAt": "2030-03-12T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-13T09:00",
+      "endAt": "2030-03-13T09:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-13T14:00",
+      "endAt": "2030-03-13T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-14T09:00",
+      "endAt": "2030-03-14T09:10",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-14T12:20",
+      "endAt": "2030-03-14T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-14T15:10",
+      "endAt": "2030-03-14T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-15T09:00",
+      "endAt": "2030-03-15T09:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-15T12:20",
+      "endAt": "2030-03-15T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-15T15:40",
+      "endAt": "2030-03-15T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-18T09:50",
+      "endAt": "2030-03-18T10:10",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-18T12:30",
+      "endAt": "2030-03-18T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-18T15:30",
+      "endAt": "2030-03-18T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-19T09:40",
+      "endAt": "2030-03-19T10:10",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-19T15:50",
+      "endAt": "2030-03-19T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-20T10:40",
+      "endAt": "2030-03-20T11:10",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-20T12:40",
+      "endAt": "2030-03-20T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-21T09:00",
+      "endAt": "2030-03-21T09:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-22T09:00",
+      "endAt": "2030-03-22T09:10",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-22T10:40",
+      "endAt": "2030-03-22T10:50",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-22T12:50",
+      "endAt": "2030-03-22T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-22T14:50",
+      "endAt": "2030-03-22T15:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-22T15:50",
+      "endAt": "2030-03-22T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-25T09:00",
+      "endAt": "2030-03-25T09:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-25T12:40",
+      "endAt": "2030-03-25T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-25T15:30",
+      "endAt": "2030-03-25T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-26T09:00",
+      "endAt": "2030-03-26T09:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-27T12:50",
+      "endAt": "2030-03-27T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-28T12:50",
+      "endAt": "2030-03-28T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-29T11:40",
+      "endAt": "2030-03-29T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-03-29T14:00",
+      "endAt": "2030-03-29T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-04-01T09:00",
+      "endAt": "2030-04-01T09:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-04-01T10:10",
+      "endAt": "2030-04-01T10:20",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-04-01T11:50",
+      "endAt": "2030-04-01T13:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    },
+    {
+      "startAt": "2030-04-01T14:00",
+      "endAt": "2030-04-01T16:00",
+      "patientNumber": 9306,
+      "procedureId": "",
+      "sourcePlanDate": "2026-01-01",
+      "room": "КАБИНЕТ 1"
+    }
+  ],
+  "absences": {
+    "1": {
+      "2030-03-13": true,
+      "2030-03-18": true
+    },
+    "10": {
+      "2030-03-15": true,
+      "2030-03-19": true
+    },
+    "2": {
+      "2030-03-18": true,
+      "2030-03-23": true
+    },
+    "4": {
+      "2030-03-16": true,
+      "2030-03-18": true
+    },
+    "5": {
+      "2030-03-18": true,
+      "2030-03-24": true
+    },
+    "7": {
+      "2030-03-18": true,
+      "2030-03-21": true
+    },
+    "8": {
+      "2030-03-21": true,
+      "2030-03-24": true
+    }
+  }
+}

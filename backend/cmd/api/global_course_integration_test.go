@@ -23,7 +23,6 @@ func TestLinked618GlobalGenerationIntegration(t *testing.T) {
 
 func testGlobalGenerationIntegration(t *testing.T, plans []patientPlan, procedures map[string]procedure, expected int, allExtras bool) {
 	t.Helper()
-	t.Setenv("CLINIC_COURSE_OPTIMIZER", "fast")
 	previousZone := time.Local
 	time.Local = time.FixedZone("Clinic UTC+6", 6*60*60)
 	t.Cleanup(func() { time.Local = previousZone })

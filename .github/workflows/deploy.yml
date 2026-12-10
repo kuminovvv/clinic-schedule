@@ -75,11 +75,20 @@ jobs:
       - name: Run backend tests
         working-directory: backend
         run: go test -count=1 ./...
-      - name: Run tests with production optimizer
+      - name: Verify frozen CP-SAT reference certificates
         working-directory: backend
-        run: go test -count=1 ./...
+        run: go test ./cmd/api -run '^TestCPVerifyReferences$' -count=1
         env:
-          CLINIC_COURSE_OPTIMIZER: fast
+          CLINIC_CP_REFERENCE_VERIFY: "1"
+          CLINIC_CP_REFERENCE_DIR: ../../optimizer/reference_cases
+      - name: Verify Bounded50 reference suite
+        working-directory: backend
+        run: go test ./cmd/api -run '^TestBounded50Verify$' -count=1
+        env:
+          CLINIC_BOUNDED50_VERIFY_DIR: ../../optimizer/bounded50_reference_v2
+      - name: Vet backend
+        working-directory: backend
+        run: go vet ./...
       - name: Build backend binary
         working-directory: backend
         run: go build ./cmd/api
@@ -107,6 +116,8 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install dependencies from lockfile
         run: pnpm install --frozen-lockfile
+      - name: Audit production dependencies
+        run: pnpm audit --prod
       - name: Typecheck
         # The clean GitHub runner has no .next/types until Next generates them.
         run: pnpm exec next typegen && pnpm exec tsc --noEmit
@@ -121,9 +132,47 @@ jobs:
       - name: Test course notifications
         run: pnpm run test:course-notifications
 
+  test-cpsat-preview:
+    name: Test isolated CP-SAT preview image
+    needs: validate-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build isolated CP-SAT preview image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.cpsat-preview
+          tags: clinic-schedule-cpsat-preview:release-test
+          load: true
+          push: false
+      - name: Check CP-SAT runtime imports
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -e PYTHONPATH=/app/optimizer -e PYTHONDONTWRITEBYTECODE=1 \
+            --entrypoint python3 clinic-schedule-cpsat-preview:release-test \
+            -c "import importlib.util,pathlib,ortools; from ortools.sat.python import cp_model; import cpsat_compact,cpsat_fairness,cpsat_preview_repair; root=pathlib.Path('/app/optimizer'); forbidden=('cpsat_day_quality','cpsat_segment_date_time','cpsat_combined_pattern_bound','cpsat_joint_bound','cpsat_target_repair','cpsat_target_date_master','cpsat_focused_segment_repair'); present=[name for name in forbidden if importlib.util.find_spec(name) is not None]; assert not present,present; assert not any(p.name.startswith('test_') for p in root.rglob('*')); assert not (root/'reference_cases').exists(); assert not (root/'bounded50_reference_v2').exists(); print('runtime allowlist PASS',ortools.__version__)"
+      - name: Run CP-SAT Python unit tests
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --cpus=4 --memory=1g --memory-swap=1g --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e PYTHONPATH=/app/optimizer -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE/backend/optimizer:/tests:ro" \
+            --entrypoint python3 clinic-schedule-cpsat-preview:release-test \
+            -m unittest discover -s /tests -p 'test_cpsat*.py' -v
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --cpus=2 --memory=512m --memory-swap=512m --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e PYTHONPATH=/app/optimizer -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE/backend/optimizer:/tests:ro" \
+            --entrypoint python3 clinic-schedule-cpsat-preview:release-test \
+            -m unittest discover -s /tests -p 'test_compare_bounded50_runs.py' -v
+
   publish:
     name: Publish versioned images
-    needs: [validate-release, test-backend, test-frontend]
+    needs: [validate-release, test-backend, test-frontend, test-cpsat-preview]
     runs-on: ubuntu-latest
     permissions:
       contents: read

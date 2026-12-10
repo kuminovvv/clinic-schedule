@@ -159,7 +159,31 @@ type scheduleReport struct {
 	UnscheduledPatients []int  `json:"unscheduledPatientNumbers"`
 }
 
-type server struct{ db *pgxpool.Pool }
+type server struct {
+	db *pgxpool.Pool
+	// An explicit server-side opt-in, used only by read-only preview.
+	// Request parameters cannot select the experimental optimizer.
+	previewOptimizer coursePreviewOptimizer
+	previewOnly      bool
+	shadowGuard      *shadowAccessGuard
+}
+
+func configuredPreviewOnlyServer(mode string, optimizer coursePreviewOptimizer) (bool, error) {
+	switch mode {
+	case "":
+		if optimizer != nil {
+			return false, fmt.Errorf("CLINIC_COURSE_PREVIEW_OPTIMIZER requires CLINIC_PREVIEW_ONLY_SERVER=1")
+		}
+		return false, nil
+	case "1":
+		if optimizer == nil {
+			return false, fmt.Errorf("CLINIC_PREVIEW_ONLY_SERVER requires an experimental preview optimizer")
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid CLINIC_PREVIEW_ONLY_SERVER")
+	}
+}
 
 func main() {
 	clinicTimezone := os.Getenv("CLINIC_TIMEZONE")
@@ -171,6 +195,22 @@ func main() {
 		log.Fatalf("invalid CLINIC_TIMEZONE: %v", err)
 	}
 	time.Local = location
+	previewOptimizer, err := configuredCoursePreviewOptimizer(os.Getenv("CLINIC_COURSE_PREVIEW_OPTIMIZER"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	previewOnly, err := configuredPreviewOnlyServer(os.Getenv("CLINIC_PREVIEW_ONLY_SERVER"), previewOptimizer)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var shadowGuard *shadowAccessGuard
+	if previewOnly {
+		shadowGuard, err = loadShadowAccessGuard(os.Getenv("CLINIC_SHADOW_AUTH_FILE"))
+		if err != nil {
+			// Deliberately omit path, file contents and possible credentials.
+			log.Fatal("shadow preview authentication configuration invalid")
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	dsn := os.Getenv("DATABASE_URL")
@@ -185,37 +225,47 @@ func main() {
 	if err := db.Ping(ctx); err != nil {
 		log.Fatal(err)
 	}
-	if err := migrate(ctx, db); err != nil {
-		log.Fatal(err)
-	}
-	if err := seedProcedures(ctx, db); err != nil {
-		log.Fatal(err)
+	if !previewOnly {
+		if err := migrate(ctx, db); err != nil {
+			log.Fatal(err)
+		}
 	}
 
-	api := &server{db: db}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", api.health)
-	mux.HandleFunc("GET /v1/appointments", api.listAppointments)
-	mux.HandleFunc("PUT /v1/appointments/{id}", api.saveAppointment)
-	mux.HandleFunc("DELETE /v1/appointments/{id}", api.deleteAppointment)
-	mux.HandleFunc("GET /v1/procedures", api.listProcedures)
-	mux.HandleFunc("PUT /v1/procedures", api.saveProcedures)
-	mux.HandleFunc("DELETE /v1/procedures/{id}", api.deleteProcedure)
-	mux.HandleFunc("GET /v1/day-plans", api.getDayPlan)
-	mux.HandleFunc("PUT /v1/day-plans", api.saveDayPlan)
-	mux.HandleFunc("GET /v1/calendar-settings", api.getSettings)
-	mux.HandleFunc("PUT /v1/calendar-settings", api.saveSettings)
-	mux.HandleFunc("POST /v1/schedules/generate", api.generate)
-	mux.HandleFunc("DELETE /v1/schedules", api.clearSchedules)
-	mux.HandleFunc("GET /v1/schedule-report", api.getScheduleReport)
-	mux.HandleFunc("GET /v1/patient-absences", api.listPatientAbsences)
-	mux.HandleFunc("POST /v1/patient-absences", api.savePatientAbsence)
+	api := &server{db: db, previewOptimizer: previewOptimizer, previewOnly: previewOnly, shadowGuard: shadowGuard}
+	mux := api.routes()
+	var handler http.Handler = mux
+	if previewOnly {
+		handler = shadowGuard.wrap(mux)
+	}
 	address := os.Getenv("LISTEN_ADDR")
 	if address == "" {
 		address = "127.0.0.1:8080"
 	}
 	log.Printf("clinic schedule API listening on %s", address)
-	log.Fatal((&http.Server{Addr: address, Handler: withHeaders(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}).ListenAndServe())
+	log.Fatal((&http.Server{Addr: address, Handler: withHeaders(handler), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}).ListenAndServe())
+}
+
+func (s *server) routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("POST /v1/schedules/generate", s.generate)
+	if !s.previewOnly {
+		mux.HandleFunc("GET /v1/appointments", s.listAppointments)
+		mux.HandleFunc("PUT /v1/appointments/{id}", s.saveAppointment)
+		mux.HandleFunc("DELETE /v1/appointments/{id}", s.deleteAppointment)
+		mux.HandleFunc("GET /v1/procedures", s.listProcedures)
+		mux.HandleFunc("PUT /v1/procedures", s.saveProcedures)
+		mux.HandleFunc("DELETE /v1/procedures/{id}", s.deleteProcedure)
+		mux.HandleFunc("GET /v1/day-plans", s.getDayPlan)
+		mux.HandleFunc("PUT /v1/day-plans", s.saveDayPlan)
+		mux.HandleFunc("GET /v1/calendar-settings", s.getSettings)
+		mux.HandleFunc("PUT /v1/calendar-settings", s.saveSettings)
+		mux.HandleFunc("DELETE /v1/schedules", s.clearSchedules)
+		mux.HandleFunc("GET /v1/schedule-report", s.getScheduleReport)
+		mux.HandleFunc("GET /v1/patient-absences", s.listPatientAbsences)
+		mux.HandleFunc("POST /v1/patient-absences", s.savePatientAbsence)
+	}
+	return mux
 }
 
 func withHeaders(next http.Handler) http.Handler {
@@ -275,37 +325,6 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 		}
 	}
 	return nil
-}
-
-func seedProcedures(ctx context.Context, db *pgxpool.Pool) error {
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "LOCK TABLE procedures IN SHARE ROW EXCLUSIVE MODE"); err != nil {
-		return err
-	}
-	var count int
-	var revision int64
-	if err := tx.QueryRow(ctx, "SELECT (SELECT count(*) FROM procedures), revision FROM procedure_catalog_revision WHERE id=1").Scan(&count, &revision); err != nil {
-		return err
-	}
-	// An empty catalog with a nonzero revision was intentionally edited.
-	// Seed only a fresh installation, never restore deleted procedures.
-	if count != 0 || revision != 0 {
-		return nil
-	}
-	for i := 1; i <= 20; i++ {
-		_, err := tx.Exec(ctx, "INSERT INTO procedures (id, name, duration_minutes, preparation_minutes, position) VALUES ($1, $2, 30, 20, $3) ON CONFLICT (id) DO NOTHING", fmt.Sprintf("procedure-%d", i), fmt.Sprintf("Процедура %d", i), i-1)
-		if err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(ctx, "UPDATE procedure_catalog_revision SET revision=revision+1 WHERE id=1"); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
@@ -1449,25 +1468,37 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
+	if s.previewOnly && !input.Preview {
+		writeError(w, http.StatusForbidden, "read-only preview server requires preview=true")
+		return
+	}
 	day, validDate := parseISODate(input.Date)
 	if !validDate {
 		writeError(w, 400, "invalid schedule request")
 		return
 	}
 	ctx := r.Context()
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	txOptions := pgx.TxOptions{IsoLevel: pgx.Serializable}
+	if input.Preview {
+		// Preview must be safe against the working database: all reads use one
+		// consistent snapshot and every attempted write is rejected by Postgres.
+		txOptions.AccessMode = pgx.ReadOnly
+	}
+	tx, err := s.db.BeginTx(ctx, txOptions)
 	if err != nil {
 		writeError(w, 500, "could not start schedule transaction")
 		return
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
-		writeError(w, 500, "could not lock room occupancy")
-		return
-	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", input.Date); err != nil {
-		writeError(w, 500, "could not lock schedule")
-		return
+	if !input.Preview {
+		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('clinic-schedule-room-appointments'))"); err != nil {
+			writeError(w, 500, "could not lock room occupancy")
+			return
+		}
+		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", input.Date); err != nil {
+			writeError(w, 500, "could not lock schedule")
+			return
+		}
 	}
 	plan, err := loadDayPlan(ctx, tx, input.Date)
 	if err != nil {
@@ -1496,11 +1527,21 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 		arrival, _ := parseISODate(plan.Plans[index].ArrivalDate)
 		plan.Plans[index].StartOffset = int(calendarDayNumber(arrival) - calendarDayNumber(windowStart))
 	}
-	if _, err = tx.Exec(ctx, "DELETE FROM appointments WHERE generated_by_planner=true AND manually_modified=false AND (source_plan_date=$1 OR (source_plan_date IS NULL AND start_at >= $1 AND start_at < $2))", day, day.AddDate(0, 0, 1)); err != nil {
-		writeError(w, 500, "could not replace generated schedule")
-		return
+	if !input.Preview {
+		if _, err = tx.Exec(ctx, "DELETE FROM appointments WHERE generated_by_planner=true AND manually_modified=false AND (source_plan_date=$1 OR (source_plan_date IS NULL AND start_at >= $1 AND start_at < $2))", day, day.AddDate(0, 0, 1)); err != nil {
+			writeError(w, 500, "could not replace generated schedule")
+			return
+		}
 	}
-	occupiedRows, err := tx.Query(ctx, "SELECT id,start_at,end_at,patient_number,COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),room FROM appointments WHERE status <> 'cancelled' AND start_at >= $1 AND start_at < $2", windowStart.AddDate(0, 0, -365), windowEndExclusive)
+	occupiedQuery := "SELECT id,start_at,end_at,patient_number,COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),room FROM appointments WHERE status <> 'cancelled' AND start_at >= $1 AND start_at < $2"
+	occupiedArgs := []any{windowStart.AddDate(0, 0, -365), windowEndExclusive}
+	if input.Preview {
+		// The normal generation path deletes these replaceable rows above.
+		// A read-only preview excludes the same rows from occupancy in memory.
+		occupiedQuery += " AND NOT COALESCE(generated_by_planner AND NOT manually_modified AND (source_plan_date=$3 OR (source_plan_date IS NULL AND start_at >= $4 AND start_at < $5)),false)"
+		occupiedArgs = append(occupiedArgs, day, day, day.AddDate(0, 0, 1))
+	}
+	occupiedRows, err := tx.Query(ctx, occupiedQuery, occupiedArgs...)
 	if err != nil {
 		writeError(w, 500, "could not load existing appointments")
 		return
@@ -1695,9 +1736,11 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 							occupied[i].sourcePlanDate = input.Date
 						}
 					}
-					if _, err = tx.Exec(ctx, "UPDATE appointments SET source_plan_date=$1,source_procedure_id=$2 WHERE id=$3", day, id, kept.id); err != nil {
-						writeError(w, 500, "could not associate existing appointment")
-						return
+					if !input.Preview {
+						if _, err = tx.Exec(ctx, "UPDATE appointments SET source_plan_date=$1,source_procedure_id=$2 WHERE id=$3", day, id, kept.id); err != nil {
+							writeError(w, 500, "could not associate existing appointment")
+							return
+						}
 					}
 				}
 				break
@@ -1805,22 +1848,22 @@ func (s *server) generate(w http.ResponseWriter, r *http.Request) {
 	}
 	mandatoryOccupied := withoutCourseAppointments(occupied, protectedExtras)
 	var result scheduleResponse
-	switch os.Getenv("CLINIC_COURSE_OPTIMIZER") {
-	case "fast":
+	experimentalPreview := input.Preview && s.previewOptimizer != nil
+	if experimentalPreview {
+		result, err = s.previewOptimizer(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
+	} else {
 		result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, nil)
-	case "cp-sat":
-		result, err = createCourseScheduleCP(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
-	default:
-		result, err = createCourseScheduleWithAbsences(windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
 	}
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
 	}
-	result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	if !experimentalPreview {
+		result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	result.UnscheduledDetails = unscheduledProcedureDetails(plan.Plans, procedureMap, result.Appointments, protectedByProcedure, settingsValue, absences)
 	result.ScheduledCount += protectedCount

@@ -1,4 +1,4 @@
-"""Experimental CP-SAT treatment-course scheduler, communicating over JSON/stdin.
+"""Shared scheduling utilities for the CP-SAT course optimizer.
 
 No patient names or other identifying details are required. This is a scheduling
 optimizer, NOT a source of medical treatment recommendations. The clinic must
@@ -33,10 +33,10 @@ def workdays(data: dict) -> dict[int, dict]:
     configured = data.get("settings", {}).get("workWeek", [])
     if len(configured) == 7:
         return {d["weekday"]: d for d in configured}
-    # Mirrors settings.week() for pre-existing callers without persisted settings.
+    # Match the application default when a legacy caller has no saved calendar.
     return {
-        wd: {"open": True, "start": "09:00", "end": "16:00",
-             "breaks": [{"start": "13:00", "end": "14:00"}]}
+        wd: {"open": wd <= 5, "start": "09:00", "end": "16:00",
+             "breaks": ([{"start": "13:00", "end": "14:00"}] if wd <= 5 else [])}
         for wd in range(1, 8)
     }
 

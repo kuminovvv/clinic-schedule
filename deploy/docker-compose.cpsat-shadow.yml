@@ -1,0 +1,45 @@
+# OPTIONAL manual overlay. NOT used by the release-tag deploy workflow.
+# Must be supplied with docker-compose.prod.yml only after authorization.
+# Shadow is on its OWN internal network, NOT the live database's internal network.
+# An explicitly approved replica/synthetic DB must be attached separately.
+services:
+  cpsat-shadow:
+    profiles: ["cpsat-shadow"]
+    image: ${CPSAT_SHADOW_IMAGE:?Set an immutable, separately reviewed CP-SAT preview image}
+    restart: "no"
+    init: true
+    environment:
+      DATABASE_URL: ${CPSAT_SHADOW_DATABASE_URL:?Provide an approved SELECT-only PostgreSQL role}
+      LISTEN_ADDR: 0.0.0.0:8080
+      CLINIC_PREVIEW_ONLY_SERVER: "1"
+      CLINIC_COURSE_PREVIEW_OPTIMIZER: adaptive-cp-sat
+      CLINIC_SHADOW_AUTH_FILE: /run/secrets/clinic-shadow-auth.json
+      CLINIC_TIMEZONE: Asia/Omsk
+      TZ: Asia/Omsk
+    volumes:
+      - ${CPSAT_SHADOW_AUTH_FILE:?Set a separately approved, locked-down shadow auth JSON file}:/run/secrets/clinic-shadow-auth.json:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    cpus: 4.0
+    mem_limit: 1024m
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    networks: [cpsat-shadow-isolated]
+
+networks:
+  cpsat-shadow-isolated:
+    internal: true

@@ -90,9 +90,10 @@ func globalPackPair(d *globalDay, n int, prep, target procedure, step, attempt i
 			}
 			from = d.start + ((from-d.start+step-1)/step)*step
 			duration := p.DurationMinutes + p.PreparationMinutes
+			roomSlots := d.rooms[roomKey(p.Room)]
 			for a := from; a+duration <= to; a += step {
 				valid := true
-				for _, list := range [][]minuteRange{d.blocks, d.patients[n], d.rooms[roomKey(p.Room)]} {
+				for _, list := range [][]minuteRange{d.blocks, d.patients[n], roomSlots} {
 					for _, r := range list {
 						if a < r.end && a+duration > r.start {
 							valid = false

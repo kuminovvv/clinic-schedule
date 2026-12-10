@@ -33,6 +33,13 @@ func TestWorkScheduleValidation(t *testing.T) {
 	}
 }
 
+func TestMissingWorkWeekUsesApplicationDefault(t *testing.T) {
+	week := (settings{}).week()
+	if !validWorkWeek(week) || !week[0].Open || !week[4].Open || week[5].Open || week[6].Open {
+		t.Fatalf("missing calendar must use the application default: %+v", week)
+	}
+}
+
 func TestWorkingHoursAndQuartz(t *testing.T) {
 	week := defaultWorkWeek()
 	week[0].End = "20:00"

@@ -39,7 +39,7 @@ func finishMandatoryCourseSearch(ctx context.Context, start time.Time, plans []p
 func createCourseScheduleGlobal(ctx context.Context, start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, best scheduleResponse) (scheduleResponse, error) {
 	searchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rng := rand.New(rand.NewSource(20261129))
+	rng := courseSearchRNG(start, plans, procedures, config, occupied, absences)
 	for attempt := 0; attempt < 32 && best.UnscheduledCount > 0 && searchCtx.Err() == nil; attempt++ {
 		candidate, err := globalCourseAttempt(searchCtx, start, plans, procedures, config, occupied, absences, rng, attempt)
 		if searchCtx.Err() != nil {
@@ -518,9 +518,10 @@ func globalFindMinute(d *globalDay, patient int, p procedure, severity string, s
 	}
 	from = d.start + ((from-d.start+step-1)/step)*step
 	var candidates []int
+	roomSlots := d.rooms[roomKey(p.Room)]
 	for a := from; a+duration <= to; a += step {
 		valid := true
-		for _, list := range [][]minuteRange{d.blocks, d.patients[patient], d.rooms[roomKey(p.Room)]} {
+		for _, list := range [][]minuteRange{d.blocks, d.patients[patient], roomSlots} {
 			for _, r := range list {
 				if a < r.end && a+duration > r.start {
 					valid = false

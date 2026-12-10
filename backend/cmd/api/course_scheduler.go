@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"math/rand"
 	"sort"
 	"time"
 )
@@ -62,7 +61,8 @@ func createCourseSchedule(start time.Time, plans []patientPlan, procedures map[s
 
 func createCourseScheduleWithAbsences(start time.Time, plans []patientPlan, procedures map[string]procedure, settings settings, occupied []timeSlot, absences map[int]map[string]bool) (scheduleResponse, error) {
 	if hasAlternativePrerequisites(plans) {
-		return globalCourseAttempt(context.Background(), start, plans, procedures, settings, occupied, absences, rand.New(rand.NewSource(20261129)), 0)
+		return globalCourseAttempt(context.Background(), start, plans, procedures, settings, occupied, absences,
+			courseSearchRNG(start, plans, procedures, settings, occupied, absences), 0)
 	}
 	result := scheduleResponse{Appointments: []appointment{}, UnscheduledPatients: []int{}}
 	planDateKey := start.Format("2006-01-02")

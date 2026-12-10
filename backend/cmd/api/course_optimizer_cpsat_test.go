@@ -21,6 +21,7 @@ func TestCourseOptimizerRejectsInvalidResults(t *testing.T) {
 	}{
 		{"same-day repetition", []optimizedSlot{base, {PatientNumber: 1, ProcedureID: "p", StartAt: "2026-10-22T10:00", EndAt: "2026-10-22T10:50"}}},
 		{"overlap", []optimizedSlot{base, {PatientNumber: 1, ProcedureID: "p", StartAt: "2026-10-22T09:30", EndAt: "2026-10-22T10:20"}}},
+		{"off-grid start", []optimizedSlot{{PatientNumber: 1, ProcedureID: "p", StartAt: "2026-10-22T09:05", EndAt: "2026-10-22T09:55"}}},
 		{"outside work", []optimizedSlot{{PatientNumber: 1, ProcedureID: "p", StartAt: "2026-10-22T16:00", EndAt: "2026-10-22T16:50"}}},
 		{"lunch", []optimizedSlot{{PatientNumber: 1, ProcedureID: "p", StartAt: "2026-10-22T13:00", EndAt: "2026-10-22T13:50"}}},
 		{"invalid duration", []optimizedSlot{{PatientNumber: 1, ProcedureID: "p", StartAt: "2026-10-22T09:00", EndAt: "2026-10-22T09:30"}}},

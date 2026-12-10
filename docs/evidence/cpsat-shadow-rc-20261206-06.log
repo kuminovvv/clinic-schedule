@@ -1,0 +1,56 @@
+=== RUN   TestCandidatePreviewSelectOnlyDatabase
+=== RUN   TestCandidatePreviewSelectOnlyDatabase/StandaloneRC
+    course_candidate_readonly_test.go:187: RC_STANDALONE_PASS HTTP=200 placed=609/617 clinical_audit=PASS fingerprint=unchanged denied_write=true
+=== NAME  TestCandidatePreviewSelectOnlyDatabase
+    course_candidate_readonly_test.go:190: SHADOW_SELECT_ONLY_PASS placed=617/617 clinical_audit=PASS sql_writes_denied=4 preview_write_denied=true unchanged=true
+--- PASS: TestCandidatePreviewSelectOnlyDatabase (41.00s)
+    --- PASS: TestCandidatePreviewSelectOnlyDatabase/StandaloneRC (18.41s)
+PASS
+PEAK_BYTES
+315813888
+MEMORY_EVENTS
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0
+CPU_STAT
+usage_usec 45607955
+user_usec 42299190
+system_usec 3308765
+nr_periods 412
+nr_throttled 0
+throttled_usec 0
+nr_bursts 0
+burst_usec 0
+
+GROUP_WALL_SECONDS
+41.921
+DB_CPU_STAT_BEFORE
+usage_usec 2394252
+user_usec 1329263
+system_usec 1064988
+nr_periods 30
+nr_throttled 10
+throttled_usec 294231
+nr_bursts 0
+burst_usec 0
+DB_PEAK_BYTES
+78258176
+DB_MEMORY_EVENTS
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0
+DB_CPU_STAT_AFTER
+usage_usec 3085188
+user_usec 1694680
+system_usec 1390507
+nr_periods 95
+nr_throttled 11
+throttled_usec 302124
+nr_bursts 0
+burst_usec 0

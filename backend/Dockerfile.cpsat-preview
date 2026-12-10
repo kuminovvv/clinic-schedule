@@ -1,0 +1,32 @@
+FROM golang:1.25-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+RUN CGO_ENABLED=0 go build -tags timetzdata -trimpath -ldflags="-s -w" -o /out/clinic-api ./cmd/api
+
+# Isolated, read-only CP-SAT release candidate. The ordinary backend image
+# and the production deployment pipeline are deliberately unchanged.
+FROM python:3.11-slim-bookworm
+WORKDIR /app
+COPY optimizer/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && groupadd --system app && useradd --system --gid app app
+COPY --from=build /out/clinic-api ./clinic-api
+COPY migrations ./migrations
+COPY optimizer/cpsat_compact.py optimizer/cpsat_course.py optimizer/cpsat_date_time.py \
+     optimizer/cpsat_patient_bound.py optimizer/cpsat_room_bound.py \
+     optimizer/cpsat_window_repair.py optimizer/cpsat_preview_repair.py \
+     optimizer/cpsat_fairness.py optimizer/cpsat_grid_exact.py ./optimizer/
+COPY deploy/cpsat-preview-entrypoint.sh ./cpsat-preview-entrypoint.sh
+RUN chmod 0555 ./cpsat-preview-entrypoint.sh && python3 -m pip check
+ENV CLINIC_OPTIMIZER_PYTHON=python3 \
+    CLINIC_OPTIMIZER_SCRIPT=/app/optimizer/cpsat_compact.py \
+    CLINIC_COURSE_PREVIEW_OPTIMIZER=adaptive-cp-sat \
+    CLINIC_PREVIEW_ONLY_SERVER=1 \
+    CLINIC_SHADOW_AUTH_FILE=/run/secrets/clinic-shadow-auth.json \
+    PYTHONDONTWRITEBYTECODE=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1
+USER app
+EXPOSE 8080
+ENTRYPOINT ["./cpsat-preview-entrypoint.sh"]
