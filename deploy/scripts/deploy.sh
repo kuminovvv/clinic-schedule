@@ -42,6 +42,15 @@ fi
 
 umask 077
 mkdir -p "$APP_DIR/deploy"
+CADDY_USERS_FILE="$APP_DIR/deploy/basic-auth-users.caddy"
+if [[ -L "$CADDY_USERS_FILE" || ( -e "$CADDY_USERS_FILE" && ! -f "$CADDY_USERS_FILE" ) ]]; then
+  echo "The private Caddy users file must be a regular file, not a symlink or directory." >&2
+  exit 1
+fi
+if [[ ! -e "$CADDY_USERS_FILE" ]]; then
+  : > "$CADDY_USERS_FILE"
+fi
+chmod 600 "$CADDY_USERS_FILE"
 exec 9>"$APP_DIR/.deploy.lock"
 flock -w 300 9 || { echo "Another deployment is still running." >&2; exit 1; }
 
