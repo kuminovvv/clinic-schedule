@@ -22,7 +22,7 @@ Set the following **GitHub Actions environment secrets** for environment `produc
 
 The workflow does not read or transmit the VPS `.env` or its database password. Configure that file directly on the server. See `docs/DEPLOYMENT.md` for initial VPS setup, HTTPS, credentials, and DNS.
 
-Until all four SSH secrets are set, the workflow can run checks and publish images, but it **skips the VPS connection**. The deployment job may also be gated by environment protection rules. The deploy job uses its short-lived `GITHUB_TOKEN` with `packages: read` to pull private GHCR packages. Manual rollbacks require the images to remain cached locally, or temporary GHCR read credentials if they must be pulled again.
+All four SSH secrets must be configured before a tag release if the VPS should be updated. If any are missing, the image publication job can complete, but the deployment job fails with an explicit configuration error; the application is **not deployed**. The deployment job may also be gated by environment protection rules. The deploy job uses its short-lived `GITHUB_TOKEN` with `packages: read` to pull private GHCR packages. Manual rollbacks require the images to remain cached locally, or temporary GHCR read credentials if they must be pulled again.
 
 ## Manual rollback
 
