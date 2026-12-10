@@ -15,7 +15,12 @@ u_tmp="$(mktemp "$root/deploy/.users.XXXXXXXX")"
 a_tmp="$(mktemp "$root/.access.XXXXXXXX")"
 trap 'rm -f "$u_tmp" "$a_tmp"' EXIT
 
-printf 'URL: https://clinic.82-114-226-100.sslip.io\n' > "$a_tmp"
+domain="$(awk -F= '$1 == "APP_DOMAIN" {print $2; exit}' "$root/.env")"
+if [[ -z "$domain" || ! "$domain" =~ ^[A-Za-z0-9.-]+$ ]]; then
+  echo "APP_DOMAIN is missing or invalid in $root/.env." >&2
+  exit 1
+fi
+printf 'URL: https://%s\n' "$domain" > "$a_tmp"
 for i in 1 2 3 4 5; do
   name="$(printf 'client%02d' "$i")"
   pass="$(openssl rand -hex 16)"
