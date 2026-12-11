@@ -18,6 +18,7 @@ from ortools.sat.python import cp_model
 
 from cpsat_validation import STEP, STAMP, require, workday_origins, validated_input
 
+
 def solve(data, seconds=None, workers=None, seed=None):
     began = time.monotonic()
     step = int(os.environ.get("CLINIC_CP_TIME_UNIT_MINUTES") or
