@@ -4,7 +4,7 @@ from fractions import Fraction
 from unittest.mock import patch
 
 from cpsat_fairness import solve, ratio_scale, legal_domains
-from cpsat_grid_exact import validated_input
+from cpsat_validation import validated_input
 from test_cpsat_grid_exact import fixture, plan, procedure
 
 
