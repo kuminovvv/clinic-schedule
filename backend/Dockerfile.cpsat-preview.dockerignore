@@ -18,7 +18,7 @@ optimizer/**
 !optimizer/cpsat_window_repair.py
 !optimizer/cpsat_preview_repair.py
 !optimizer/cpsat_fairness.py
-!optimizer/cpsat_grid_exact.py
+!optimizer/cpsat_validation.py
 !deploy/
 deploy/**
 !deploy/cpsat-preview-entrypoint.sh
