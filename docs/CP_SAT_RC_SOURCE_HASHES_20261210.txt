@@ -1,5 +1,5 @@
 # SHA256 build/source input manifest; unsigned candidate, not a signed release
-# GENERATED_UTC 2026-12-11T07:28:19Z
+# GENERATED_UTC 2026-12-11T07:30:12Z
 # BRANCH release/2026-12-production-readiness
 # BASE 52eeb82; the 495 listed inputs are the candidate snapshot committed on this branch
 # Scope: backend API/migrations/CP-SAT source and tests, frontend app/build inputs, production/shadow deploy inputs and workflows, canonical CP-SAT reference inputs/certificates, and sanitized historical/current synthetic evidence. Generated result archives, legacy noncanonical bounded50_reference_v1 corpus, experimental Dockerfile, local secrets, and this self-referential manifest are excluded.
@@ -7,7 +7,7 @@
 efefdca912031169e91db4493c01ae628b49262523c2c0fd343cdf185d8b73a1  .env.example
 87660343197e1829de5ead169846e29b779303ea655c68b0b3cf0af6f352ab20  .env.production.example
 cfea502bf1faa470f577926bd6c0ae5b011ff1bfafe669e8886b7fca99f53f74  .github/workflows/ci.yml
-9d58d63825e3b27391c557c886b1edc556343e97506fc0c56cfa41fb344d60e9  .github/workflows/deploy.yml
+29a0c63c39fd5acc7e8d157fe83b188dab6513d3be50d4586c41625affc1d5e9  .github/workflows/deploy.yml
 18e5ad25e4ef7a1136d636095ddd1064e7bac6872f2a3e238f39b3db1866cf48  .gitignore
 80910419271960da60f51437811102c2960457a64b96bf8dd9597ea2cc9ce192  backend/.dockerignore
 a3cd38e26bbaec04937288c6ee62e49192b09acbec05ec621ecd4f7b482e71d9  backend/cmd/api/appointment_integration_test.go
