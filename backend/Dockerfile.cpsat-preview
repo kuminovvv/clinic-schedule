@@ -15,7 +15,7 @@ COPY --from=build /out/clinic-api ./clinic-api
 COPY optimizer/cpsat_compact.py optimizer/cpsat_course.py optimizer/cpsat_date_time.py \
      optimizer/cpsat_patient_bound.py optimizer/cpsat_room_bound.py \
      optimizer/cpsat_window_repair.py optimizer/cpsat_preview_repair.py \
-     optimizer/cpsat_fairness.py optimizer/cpsat_grid_exact.py ./optimizer/
+     optimizer/cpsat_fairness.py optimizer/cpsat_validation.py ./optimizer/
 COPY deploy/cpsat-preview-entrypoint.sh ./cpsat-preview-entrypoint.sh
 RUN chmod 0555 ./cpsat-preview-entrypoint.sh && python3 -m pip check
 ENV CLINIC_OPTIMIZER_PYTHON=python3 \
