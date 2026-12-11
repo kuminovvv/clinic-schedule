@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -80,27 +79,14 @@ func TestProcedureCatalogRevisionIntegration(t *testing.T) {
 	if result := load(); result.Header().Get("ETag") != `"3"` || result.Body.String() != "[]\n" {
 		t.Fatalf("catalog after delete: %s %s", result.Header().Get("ETag"), result.Body.String())
 	}
-	for range 2 {
-		if err := seedProcedures(context.Background(), db); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if result := load(); result.Header().Get("ETag") != `"3"` || result.Body.String() != "[]\n" {
-		t.Fatalf("seed restored an intentionally emptied catalog: %s %s", result.Header().Get("ETag"), result.Body.String())
-	}
 }
 
-func TestFreshCatalogSeedIntegration(t *testing.T) {
+func TestFreshCatalogStartsEmptyIntegration(t *testing.T) {
 	db := isolatedScheduleDatabase(t)
-	for range 2 {
-		if err := seedProcedures(context.Background(), db); err != nil {
-			t.Fatal(err)
-		}
-	}
 	response := httptest.NewRecorder()
 	(&server{db: db}).listProcedures(response, httptest.NewRequest(http.MethodGet, "/v1/procedures", nil))
-	if response.Code != http.StatusOK || response.Header().Get("ETag") != `"1"` || !bytes.Contains(response.Body.Bytes(), []byte(`"procedure-20"`)) {
-		t.Fatalf("fresh seed must advance revision once: %d %s %s", response.Code, response.Header().Get("ETag"), response.Body.String())
+	if response.Code != http.StatusOK || response.Header().Get("ETag") != `"0"` || response.Body.String() != "[]\n" {
+		t.Fatalf("fresh catalog must not contain placeholder procedures: %d %s %s", response.Code, response.Header().Get("ETag"), response.Body.String())
 	}
 }
 

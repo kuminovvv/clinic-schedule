@@ -313,6 +313,35 @@ func TestCreateScheduleAllowsOverlappingDifferentPatients(t *testing.T) {
 	}
 }
 
+func TestFindPatientSlotsKeepsExactRoomAndPatientConflicts(t *testing.T) {
+	day := time.Date(2026, 10, 22, 9, 0, 0, 0, time.Local)
+	patient, other := 1, 2
+	for _, tc := range []struct {
+		name, procedureRoom, occupiedRoom, want string
+		occupiedPatient                         *int
+	}{
+		{"Unicode room aliases", "кабинет 5", " Кабинет 5 ", "10:00", &other},
+		{"distinct Unicode folds", "Straße", "STRASSE", "09:00", &other},
+		{"current patient", "room-a", "room-b", "10:00", &patient},
+		{"organization-wide block", "room-a", "", "10:00", nil},
+		{"different patient, no room", "", "room-a", "09:00", &other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			occupied := []timeSlot{{
+				start: day, end: day.Add(time.Hour),
+				patient: tc.occupiedPatient, room: tc.occupiedRoom,
+			}}
+			tasks := []scheduledTask{{patient: patient, procedure: procedure{
+				DurationMinutes: 30, Room: tc.procedureRoom,
+			}}}
+			slots := findPatientSlots(day, day.Add(3*time.Hour), nil, tasks, occupied, 10, patient)
+			if len(slots) != 1 || slots[0].start.Format("15:04") != tc.want {
+				t.Fatalf("slots=%+v, want start %s", slots, tc.want)
+			}
+		})
+	}
+}
+
 func TestCreateWeeklyScheduleDistributesProceduresAcrossDays(t *testing.T) {
 	day := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
 	procedures := map[string]procedure{"p": {ID: "p", Name: "П", DurationMinutes: 50}}
@@ -352,7 +381,7 @@ func TestCreateWeeklyScheduleReportsWeekOverflow(t *testing.T) {
 		procedures[id] = procedure{ID: id, Name: id, DurationMinutes: 50}
 		tasks = append(tasks, scheduleTask{PatientNumber: 1, Severity: "medium", ProcedureID: id})
 	}
-	result, err := createWeeklySchedule(weekStart, tasks, procedures, settings{TimeStepMinutes: 10}, nil)
+	result, err := createWeeklySchedule(weekStart, tasks, procedures, allDaysOpenTestSettings(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

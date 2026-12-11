@@ -57,6 +57,9 @@ on the 4 GB VPS.** Routine deployment requires no SSH login by the developer.
    `BASIC_AUTH_HASH='$2a$14$...'`, preserving `$` characters.
    The release workflow will set `IMAGE_TAG` when it deploys; initialize it
    with a placeholder like `v1.0.0`.
+   On the first deployment, `deploy.sh` creates an empty private
+   `deploy/basic-auth-users.caddy` file (mode `0600`) if it is absent; Caddy
+   imports this file even when no extra demo accounts have been created.
 4. Generate a **separate deploy-only** Ed25519 SSH key on your own computer,
    install its public key in `~/.ssh/authorized_keys` for the VPS deploy user
    and verify login. Add these GitHub Actions repository secrets at

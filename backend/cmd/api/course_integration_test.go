@@ -179,11 +179,7 @@ func TestEmptyCourseCannotReportSuccessfulGeneration(t *testing.T) {
 	}
 }
 
-func TestOptimizersPersistCalendarCards(t *testing.T) {
-	mode := os.Getenv("CLINIC_COURSE_OPTIMIZER")
-	if mode != "cp-sat" && mode != "fast" {
-		t.Skip("only applicable when running an experimental optimizer")
-	}
+func TestFastGoPersistsCalendarCards(t *testing.T) {
 	db := isolatedScheduleDatabase(t)
 	api := &server{db: db}
 	call := func(method, path string, payload any, handler func(http.ResponseWriter, *http.Request)) *httptest.ResponseRecorder {
@@ -210,7 +206,7 @@ func TestOptimizersPersistCalendarCards(t *testing.T) {
 		t.Fatalf("could not save plan: %d %s", response.Code, response.Body.String())
 	}
 	if response := call(http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date}, api.generate); response.Code != http.StatusOK {
-		t.Fatalf("%s generation did not persist: %d %s", mode, response.Code, response.Body.String())
+		t.Fatalf("Fast Go generation did not persist: %d %s", response.Code, response.Body.String())
 	}
 	request := httptest.NewRequest(http.MethodGet, "/v1/appointments?from=2099-01-05&to=2099-01-12", nil)
 	response := httptest.NewRecorder()
@@ -228,9 +224,6 @@ func TestOptimizersPersistCalendarCards(t *testing.T) {
 }
 
 func TestFastOptimizerPersistsThreeThousandAppointments(t *testing.T) {
-	if os.Getenv("CLINIC_COURSE_OPTIMIZER") != "fast" {
-		t.Skip("only applicable to the fast local Go optimizer")
-	}
 	db := isolatedScheduleDatabase(t)
 	api := &server{db: db}
 	call := func(method, path string, payload any, handle func(http.ResponseWriter, *http.Request)) *httptest.ResponseRecorder {

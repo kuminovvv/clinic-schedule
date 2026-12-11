@@ -22,6 +22,7 @@
 **/coverage/
 *.tsbuildinfo
 *.log
+!/docs/evidence/*.log
 *.exe
 *.db
 *.sqlite
@@ -38,3 +39,9 @@
 /backups/
 /deploy/basic-auth-users.caddy
 /demo-clients.txt
+
+# Generated optimizer benchmark output; small sanitized release evidence lives in docs/evidence/.
+/backend/optimizer/benchmark30_results/
+/backend/optimizer/hard15_results/
+/backend/optimizer/planted15_results/
+/backend/optimizer/user15_results/

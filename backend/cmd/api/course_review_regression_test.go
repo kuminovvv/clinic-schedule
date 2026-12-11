@@ -41,7 +41,6 @@ func TestCourseValidationPreservesContiguousNonGridDurations(t *testing.T) {
 }
 
 func TestProtectedCourseSessionOutsideHoursRejectsRegeneration(t *testing.T) {
-	t.Setenv("CLINIC_COURSE_OPTIMIZER", "fast")
 	db := isolatedScheduleDatabase(t)
 	api := &server{db: db}
 	ctx := context.Background()

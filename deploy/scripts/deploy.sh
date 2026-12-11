@@ -45,6 +45,16 @@ mkdir -p "$APP_DIR/deploy"
 exec 9>"$APP_DIR/.deploy.lock"
 flock -w 300 9 || { echo "Another deployment is still running." >&2; exit 1; }
 
+CADDY_USERS_FILE="$APP_DIR/deploy/basic-auth-users.caddy"
+if [[ -L "$CADDY_USERS_FILE" || ( -e "$CADDY_USERS_FILE" && ! -f "$CADDY_USERS_FILE" ) ]]; then
+  echo "The private Caddy users file must be a regular file, not a symlink or directory." >&2
+  exit 1
+fi
+if [[ ! -e "$CADDY_USERS_FILE" ]]; then
+  : > "$CADDY_USERS_FILE"
+fi
+chmod 600 "$CADDY_USERS_FILE"
+
 backup_dir=""
 docker_config_dir=""
 changed=false
@@ -54,6 +64,38 @@ had_backup_script=false
 
 compose() {
   docker compose --project-directory "$APP_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+}
+
+restore_previous_configuration() {
+  cp -p -- "$backup_dir/.env" "$ENV_FILE"
+  if [[ "$had_compose" == true ]]; then
+    cp -p -- "$backup_dir/docker-compose.prod.yml" "$COMPOSE_FILE"
+  fi
+  if [[ "$had_caddy" == true ]]; then
+    cp -p -- "$backup_dir/Caddyfile" "$CADDY_FILE"
+  else
+    rm -f -- "$CADDY_FILE"
+  fi
+  if [[ "$had_backup_script" == true ]]; then
+    cp -p -- "$backup_dir/backup.sh" "$APP_DIR/deploy/backup.sh"
+  else
+    rm -f -- "$APP_DIR/deploy/backup.sh"
+  fi
+}
+
+# This release does not implement SCHED-04. Never proceed when drafts exist,
+# and fail closed when their presence/absence cannot be verified.
+schedule_drafts_empty_or_absent() {
+  local draft_table empty_drafts
+  if ! draft_table="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT to_regclass('public.schedule_drafts') IS NOT NULL")" || [[ "$draft_table" != t && "$draft_table" != f ]]; then
+    return 1
+  fi
+  if [[ "$draft_table" == t ]]; then
+    if ! empty_drafts="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT NOT EXISTS (SELECT 1 FROM schedule_drafts)")" || [[ "$empty_drafts" != t ]]; then
+      return 1
+    fi
+  fi
+  return 0
 }
 
 finish() {
@@ -67,31 +109,23 @@ finish() {
     if [[ "$had_compose" == true ]]; then
       compose stop frontend || rollback_blocked=true
       compose stop backend || rollback_blocked=true
-      # Older backends ignore alternative prerequisites and optional sessions.
-      # Fail closed if either feature is used or the database cannot be checked.
+      # Older backends ignore alternative prerequisites, optional sessions and
+      # saved schedule drafts. Fail closed if any feature is used or cannot be checked.
       # to_jsonb also works against pre-018/019 tables.
       local safe_to_rollback
       if [[ "$rollback_blocked" == true ]] || ! safe_to_rollback="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT NOT EXISTS (SELECT 1 FROM day_plan_items i WHERE COALESCE(jsonb_array_length(to_jsonb(i)->'prerequisite_alternative_ids'),0)>0) AND NOT EXISTS (SELECT 1 FROM procedures p WHERE to_jsonb(p)->>'is_optional'='true') AND NOT EXISTS (SELECT 1 FROM appointments a WHERE to_jsonb(a)->>'is_optional'='true')")" || [[ "$safe_to_rollback" != t ]]; then
         echo "Automatic rollback blocked: optional sessions or alternative prerequisites exist, or the database/writers could not be checked. Recover with a compatible release. Configuration backup: $backup_dir" >&2
         rollback_blocked=true
       fi
+      if [[ "$rollback_blocked" == false ]] && ! schedule_drafts_empty_or_absent; then
+        echo "Automatic rollback blocked: schedule drafts exist or could not be checked. Recover with a compatible release. Configuration backup: $backup_dir" >&2
+        rollback_blocked=true
+      fi
     fi
   fi
 
   if [[ "$result" -ne 0 && "$changed" == true && "$rollback_blocked" == false ]]; then
-    cp -p -- "$backup_dir/.env" "$ENV_FILE"
-
-    if [[ "$had_compose" == true ]]; then
-      cp -p -- "$backup_dir/docker-compose.prod.yml" "$COMPOSE_FILE"
-    fi
-    if [[ "$had_caddy" == true ]]; then
-      cp -p -- "$backup_dir/Caddyfile" "$CADDY_FILE"
-    fi
-    if [[ "$had_backup_script" == true ]]; then
-      cp -p -- "$backup_dir/backup.sh" "$APP_DIR/deploy/backup.sh"
-    else
-      rm -f -- "$APP_DIR/deploy/backup.sh"
-    fi
+    restore_previous_configuration
 
     if [[ "$had_compose" == true ]]; then
       if ! (compose pull backend frontend && compose up -d --no-build --wait --wait-timeout 240); then
@@ -181,6 +215,18 @@ if [[ "$had_compose" == true ]]; then
   db_id="$(compose ps --all -q db)"
   if [[ -z "$db_id" || "$(docker inspect -f '{{.State.Running}}' "$db_id")" != "true" ]]; then
     echo "Database is missing or not running; refusing to deploy." >&2
+    exit 1
+  fi
+  if ! schedule_drafts_empty_or_absent; then
+    echo "Release blocked: saved schedule drafts exist or could not be checked. Restoring the previous release before any database backup or migration." >&2
+    restore_previous_configuration
+    changed=false
+    if ! compose up -d --no-build --wait --wait-timeout 240; then
+      echo "Previous configuration was restored, but its services did not become healthy. Recovery backup retained at: $backup_dir" >&2
+      backup_dir=""
+    else
+      echo "Previous release restarted; no database backup or migration was performed." >&2
+    fi
     exit 1
   fi
   sh "$RELEASE_DIR/backup.sh"

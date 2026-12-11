@@ -16,16 +16,16 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_DB: clinic_test
+          POSTGRES_DB: clinic_cpsat_preview
           POSTGRES_USER: clinic_test
           POSTGRES_PASSWORD: test_only_password
         ports:
-          - 5432:5432
+          - 55433:5432
         options: >-
-          --health-cmd "pg_isready -U clinic_test -d clinic_test"
+          --health-cmd "pg_isready -U clinic_test -d clinic_cpsat_preview"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      CLINIC_TEST_DATABASE_URL: postgres://clinic_test:test_only_password@127.0.0.1:5432/clinic_test?sslmode=disable
+      CLINIC_TEST_DATABASE_URL: postgres://clinic_test:test_only_password@127.0.0.1:55433/clinic_cpsat_preview?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -37,15 +37,24 @@ jobs:
           set -euo pipefail
           for migration in backend/migrations/*.sql; do
             docker exec -i '${{ job.services.postgres.id }}' \
-              psql -X -v ON_ERROR_STOP=1 -U clinic_test -d clinic_test < "$migration"
+              psql -X -v ON_ERROR_STOP=1 -U clinic_test -d clinic_cpsat_preview < "$migration"
           done
       - run: go test -count=1 ./...
         working-directory: backend
-      - name: Run tests with production optimizer
-        run: go test -count=1 ./...
+      - name: Verify frozen CP-SAT reference certificates
+        run: go test ./cmd/api -run '^TestCPVerifyReferences$' -count=1
         working-directory: backend
         env:
-          CLINIC_COURSE_OPTIMIZER: fast
+          CLINIC_CP_REFERENCE_VERIFY: "1"
+          CLINIC_CP_REFERENCE_DIR: ../../optimizer/reference_cases
+      - name: Verify Bounded50 reference suite
+        run: go test ./cmd/api -run '^TestBounded50Verify$' -count=1
+        working-directory: backend
+        env:
+          CLINIC_BOUNDED50_VERIFY_DIR: ../../optimizer/bounded50_reference_v2
+      - name: Vet backend
+        run: go vet ./...
+        working-directory: backend
 
   frontend:
     runs-on: ubuntu-latest
@@ -60,6 +69,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - name: Audit production dependencies
+        run: pnpm audit --prod
         working-directory: frontend
       - run: pnpm run lint
         working-directory: frontend
@@ -83,9 +95,24 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check rollback compatibility guard
         run: bash deploy/scripts/check-rollback.sh
+      - name: Check deployment helper shell syntax
+        run: |
+          for script in deploy/scripts/deploy.sh deploy/scripts/create-demo-accounts.sh deploy/scripts/bootstrap-demo.sh; do
+            bash -n "$script"
+          done
       - uses: docker/setup-buildx-action@v3
       - name: Validate production Docker Compose
         run: docker compose --env-file .env.production.example -f docker-compose.prod.yml config --quiet
+      - name: Validate isolated CP-SAT synthetic Compose
+        env:
+          CPSAT_SHADOW_AUTH_FILE: /tmp/clinic-shadow-auth.json
+        run: docker compose -f deploy/docker-compose.cpsat-synthetic.yml --profile synthetic config --quiet
+      - name: Validate production plus isolated CP-SAT shadow overlay
+        env:
+          CPSAT_SHADOW_IMAGE: ghcr.io/kuminovvv/clinic-schedule-cpsat-preview@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          CPSAT_SHADOW_DATABASE_URL: postgres://preview_reader:test_only_password@db:5432/clinic_schedule?sslmode=disable
+          CPSAT_SHADOW_AUTH_FILE: /tmp/clinic-shadow-auth.json
+        run: docker compose --env-file .env.production.example -f docker-compose.prod.yml -f deploy/docker-compose.cpsat-shadow.yml --profile cpsat-shadow config --quiet
       - name: Validate Caddy HTTPS configuration
         env:
           APP_DOMAIN: clinic.example.com
@@ -93,12 +120,20 @@ jobs:
           BASIC_AUTH_USER: clinic
           BASIC_AUTH_HASH: $2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG
         run: |
+          set -euo pipefail
+          validate_caddy() {
+            docker run --rm \
+              -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+              -v "$RUNNER_TEMP/basic-auth-users.caddy:/etc/caddy/basic-auth-users.caddy:ro" \
+              -e APP_DOMAIN -e ACME_EMAIL -e BASIC_AUTH_USER -e BASIC_AUTH_HASH \
+              caddy:2.10-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+          }
+          # First-install case: the private users file exists but has no extra accounts.
+          : > "$RUNNER_TEMP/basic-auth-users.caddy"
+          validate_caddy
+          # Existing installation case: private additional accounts are imported.
           printf 'test-user %s\n' "$BASIC_AUTH_HASH" > "$RUNNER_TEMP/basic-auth-users.caddy"
-          docker run --rm \
-            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
-            -v "$RUNNER_TEMP/basic-auth-users.caddy:/etc/caddy/basic-auth-users.caddy:ro" \
-            -e APP_DOMAIN -e ACME_EMAIL -e BASIC_AUTH_USER -e BASIC_AUTH_HASH \
-            caddy:2.10-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+          validate_caddy
       - name: Check backend Docker image
         uses: docker/build-push-action@v6
         with:
@@ -111,3 +146,31 @@ jobs:
           context: ./frontend
           file: ./frontend/Dockerfile
           push: false
+      - name: Build isolated CP-SAT preview image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.cpsat-preview
+          tags: clinic-schedule-cpsat-preview:ci
+          load: true
+          push: false
+      - name: Check CP-SAT runtime imports
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -e PYTHONPATH=/app/optimizer -e PYTHONDONTWRITEBYTECODE=1 \
+            --entrypoint python3 clinic-schedule-cpsat-preview:ci \
+            -c "import importlib.util,pathlib,ortools; from ortools.sat.python import cp_model; import cpsat_compact,cpsat_fairness,cpsat_preview_repair; root=pathlib.Path('/app/optimizer'); forbidden=('cpsat_day_quality','cpsat_segment_date_time','cpsat_combined_pattern_bound','cpsat_joint_bound','cpsat_target_repair','cpsat_target_date_master','cpsat_focused_segment_repair','cpsat_grid_exact'); present=[name for name in forbidden if importlib.util.find_spec(name) is not None]; assert not present,present; assert importlib.util.find_spec('cpsat_validation') is not None; assert not any(p.name.startswith('test_') for p in root.rglob('*')); assert not (root/'reference_cases').exists(); assert not (root/'bounded50_reference_v2').exists(); assert not pathlib.Path('/app/migrations').exists(); print('runtime allowlist PASS',ortools.__version__)"
+      - name: Run CP-SAT Python unit tests
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --cpus=4 --memory=1g --memory-swap=1g --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e PYTHONPATH=/app/optimizer -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE/backend/optimizer:/tests:ro" \
+            --entrypoint python3 clinic-schedule-cpsat-preview:ci \
+            -m unittest discover -s /tests -p 'test_cpsat*.py' -v
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --cpus=2 --memory=512m --memory-swap=512m --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+            -e PYTHONPATH=/app/optimizer -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE/backend/optimizer:/tests:ro" \
+            --entrypoint python3 clinic-schedule-cpsat-preview:ci \
+            -m unittest discover -s /tests -p 'test_compare_bounded50_runs.py' -v

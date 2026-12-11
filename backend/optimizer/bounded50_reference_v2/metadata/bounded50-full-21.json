@@ -1,0 +1,343 @@
+{
+  "case": {
+    "case": "bounded50-full-21",
+    "pair": 21,
+    "overloaded": false,
+    "inputSHA256": "5e01add06ca312d01f5a7b0425320c559a2476eb31a96783c5657aa23f714574",
+    "patients": 11,
+    "mandatory": 298,
+    "upperBound": 298,
+    "witnessCount": 298,
+    "unavoidableMissing": 0,
+    "protected": 1,
+    "proof": {
+      "kind": "preparation",
+      "patient": 11,
+      "room": "bound50-21-room",
+      "groupDemand": 6,
+      "groupUpper": 6,
+      "roomMinutes": 60,
+      "explanation": "Available room minutes minus the union of immutable bookings, divided by the shortest demanded session including preparation time. Each linked target needs a distinct earlier preparation on the same day; thus targets are also bounded by preparation capacity."
+    }
+  },
+  "fullPlans": [
+    {
+      "patientNumber": 1,
+      "severity": "low",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-28",
+      "departureDate": "2030-07-14",
+      "stayDays": 17,
+      "startOffset": 4,
+      "procedureCounts": {
+        "planted-321-01": 2,
+        "planted-321-02": 4,
+        "planted-321-03": 3,
+        "planted-321-04": 3,
+        "planted-321-05": 2,
+        "planted-321-06": 4,
+        "planted-321-07": 5,
+        "planted-321-08": 5
+      }
+    },
+    {
+      "patientNumber": 2,
+      "severity": "medium",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-28",
+      "departureDate": "2030-07-14",
+      "stayDays": 17,
+      "startOffset": 4,
+      "procedureCounts": {
+        "planted-321-01": 3,
+        "planted-321-02": 4,
+        "planted-321-03": 2,
+        "planted-321-04": 2,
+        "planted-321-05": 5,
+        "planted-321-06": 2,
+        "planted-321-07": 6,
+        "planted-321-08": 2
+      }
+    },
+    {
+      "patientNumber": 3,
+      "severity": "high",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-26",
+      "departureDate": "2030-07-12",
+      "stayDays": 17,
+      "startOffset": 2,
+      "procedureCounts": {
+        "planted-321-01": 2,
+        "planted-321-02": 6,
+        "planted-321-03": 4,
+        "planted-321-04": 4,
+        "planted-321-05": 6,
+        "planted-321-06": 3,
+        "planted-321-07": 5,
+        "planted-321-08": 4
+      }
+    },
+    {
+      "patientNumber": 4,
+      "severity": "low",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-24",
+      "departureDate": "2030-07-10",
+      "stayDays": 17,
+      "procedureCounts": {
+        "planted-321-01": 4,
+        "planted-321-02": 3,
+        "planted-321-03": 5,
+        "planted-321-04": 2,
+        "planted-321-05": 6,
+        "planted-321-06": 2,
+        "planted-321-07": 5,
+        "planted-321-08": 4
+      }
+    },
+    {
+      "patientNumber": 5,
+      "severity": "medium",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-26",
+      "departureDate": "2030-07-12",
+      "stayDays": 17,
+      "startOffset": 2,
+      "procedureCounts": {
+        "planted-321-01": 4,
+        "planted-321-02": 3,
+        "planted-321-03": 5,
+        "planted-321-04": 4,
+        "planted-321-05": 5,
+        "planted-321-06": 4,
+        "planted-321-07": 4,
+        "planted-321-08": 2
+      }
+    },
+    {
+      "patientNumber": 6,
+      "severity": "high",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-28",
+      "departureDate": "2030-07-14",
+      "stayDays": 17,
+      "startOffset": 4,
+      "procedureCounts": {
+        "planted-321-01": 1,
+        "planted-321-02": 4,
+        "planted-321-03": 4,
+        "planted-321-04": 3,
+        "planted-321-05": 5,
+        "planted-321-06": 3,
+        "planted-321-07": 2,
+        "planted-321-08": 5
+      }
+    },
+    {
+      "patientNumber": 7,
+      "severity": "low",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-26",
+      "departureDate": "2030-07-12",
+      "stayDays": 17,
+      "startOffset": 2,
+      "procedureCounts": {
+        "planted-321-01": 4,
+        "planted-321-02": 5,
+        "planted-321-03": 1,
+        "planted-321-04": 3,
+        "planted-321-05": 6,
+        "planted-321-06": 4,
+        "planted-321-07": 4,
+        "planted-321-08": 2
+      }
+    },
+    {
+      "patientNumber": 8,
+      "severity": "medium",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-26",
+      "departureDate": "2030-07-12",
+      "stayDays": 17,
+      "startOffset": 2,
+      "procedureCounts": {
+        "planted-321-01": 4,
+        "planted-321-02": 1,
+        "planted-321-03": 4,
+        "planted-321-04": 3,
+        "planted-321-05": 3,
+        "planted-321-06": 4,
+        "planted-321-07": 3,
+        "planted-321-08": 4
+      }
+    },
+    {
+      "patientNumber": 9,
+      "severity": "high",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-25",
+      "departureDate": "2030-07-11",
+      "stayDays": 17,
+      "startOffset": 1,
+      "procedureCounts": {
+        "planted-321-01": 3,
+        "planted-321-02": 5,
+        "planted-321-03": 2,
+        "planted-321-04": 4,
+        "planted-321-05": 10,
+        "planted-321-06": 5,
+        "planted-321-07": 2,
+        "planted-321-08": 4
+      }
+    },
+    {
+      "patientNumber": 10,
+      "severity": "low",
+      "procedureIds": [
+        "planted-321-01",
+        "planted-321-02",
+        "planted-321-03",
+        "planted-321-04",
+        "planted-321-05",
+        "planted-321-06",
+        "planted-321-07",
+        "planted-321-08"
+      ],
+      "arrivalDate": "2030-06-24",
+      "departureDate": "2030-07-10",
+      "stayDays": 17,
+      "procedureCounts": {
+        "planted-321-01": 2,
+        "planted-321-02": 4,
+        "planted-321-03": 3,
+        "planted-321-04": 4,
+        "planted-321-05": 2,
+        "planted-321-06": 2,
+        "planted-321-07": 4,
+        "planted-321-08": 4
+      }
+    },
+    {
+      "patientNumber": 11,
+      "severity": "high",
+      "procedureIds": [
+        "bound50-21-p",
+        "bound50-21-target",
+        "bound50-21-alt"
+      ],
+      "arrivalDate": "2030-06-24",
+      "departureDate": "2030-07-03",
+      "stayDays": 10,
+      "procedureCounts": {
+        "bound50-21-alt": 1,
+        "bound50-21-p": 2,
+        "bound50-21-target": 3
+      },
+      "procedurePrerequisiteAlternatives": {
+        "bound50-21-target": [
+          "bound50-21-p",
+          "bound50-21-alt"
+        ]
+      }
+    }
+  ],
+  "protected": [
+    {
+      "id": "plant-321-000055",
+      "title": "",
+      "startAt": "2030-06-28T09:20",
+      "endAt": "2030-06-28T09:50",
+      "description": "",
+      "color": "",
+      "status": "scheduled",
+      "generatedByPlanner": true,
+      "manuallyModified": true,
+      "patientNumber": 1,
+      "procedureId": "planted-321-06",
+      "sourcePlanDate": "2030-06-24",
+      "room": "Кабинет 2"
+    }
+  ]
+}

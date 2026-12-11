@@ -1,0 +1,65 @@
+# Isolated disposable lab, never an overlay onto the production project.
+# All credentials here are PUBLIC, FIXED, SYNTHETIC TEST VALUES.
+# DO NOT put this configuration on a production host or with real data.
+name: clinic-cpsat-synthetic-lab
+services:
+  synthetic-db:
+    profiles: ["synthetic"]
+    image: postgres:17-alpine
+    restart: "no"
+    environment:
+      POSTGRES_DB: clinic_cpsat_synthetic
+      POSTGRES_USER: synthetic_fixture_owner
+      POSTGRES_PASSWORD: synthetic-only-disposable-owner
+    tmpfs:
+      - /var/lib/postgresql/data:rw,size=256m
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 128
+    volumes:
+      - ../backend/migrations:/synthetic-migrations:ro
+      - ./scripts/cpsat-synthetic-db-init.sh:/docker-entrypoint-initdb.d/30-synthetic-schema.sh:ro
+    networks: [synthetic-only]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synthetic_fixture_owner -d clinic_cpsat_synthetic"]
+      interval: 5s
+      retries: 15
+  cpsat-preview:
+    profiles: ["synthetic"]
+    image: clinic-schedule-cpsat-preview:rc-local
+    pull_policy: never
+    restart: "no"
+    init: true
+    environment:
+      DATABASE_URL: postgres://cpsat_synthetic_reader:synthetic-only-disposable-reader@synthetic-db:5432/clinic_cpsat_synthetic?sslmode=disable
+      LISTEN_ADDR: 0.0.0.0:8080
+      CLINIC_PREVIEW_ONLY_SERVER: "1"
+      CLINIC_COURSE_PREVIEW_OPTIMIZER: adaptive-cp-sat
+      CLINIC_SHADOW_AUTH_FILE: /run/secrets/clinic-shadow-auth.json
+      CLINIC_TIMEZONE: Asia/Omsk
+    volumes:
+      - ${CPSAT_SHADOW_AUTH_FILE:?Provide an auth JSON file outside git}:/run/secrets/clinic-shadow-auth.json:ro
+    depends_on:
+      synthetic-db: {condition: service_healthy}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    cpus: 4.0
+    mem_limit: 1024m
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [synthetic-only]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+networks:
+  synthetic-only:
+    internal: true

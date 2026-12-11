@@ -1,0 +1,25 @@
+# Release image allowlist: never send large synthetic results, reference
+# certificates, local credentials, or test datasets to the Docker builder.
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/api/
+cmd/api/**
+!cmd/api/*.go
+!optimizer/
+optimizer/**
+!optimizer/requirements.txt
+!optimizer/cpsat_compact.py
+!optimizer/cpsat_course.py
+!optimizer/cpsat_date_time.py
+!optimizer/cpsat_patient_bound.py
+!optimizer/cpsat_room_bound.py
+!optimizer/cpsat_window_repair.py
+!optimizer/cpsat_preview_repair.py
+!optimizer/cpsat_fairness.py
+!optimizer/cpsat_validation.py
+!deploy/
+deploy/**
+!deploy/cpsat-preview-entrypoint.sh
+**/*_test.go

@@ -22,14 +22,8 @@ foreach ($line in Get-Content -LiteralPath $envFile) {
 if ($env:CLINIC_LOCAL_LISTEN_ADDR) {
     $env:LISTEN_ADDR = $env:CLINIC_LOCAL_LISTEN_ADDR
 }
-$env:CLINIC_COURSE_OPTIMIZER = 'fast'
-$python = Join-Path $backend '.venv-cpsat\Scripts\python.exe'
-# CP-SAT remains opt-in for comparison; the fast scheduler runs in Go and
-# does not launch Python. It has no separate 80-session/31-day experiment cap.
-if (Test-Path -LiteralPath $python) {
-    $env:CLINIC_OPTIMIZER_PYTHON = $python
-    $env:CLINIC_OPTIMIZER_SCRIPT = (Join-Path $backend 'optimizer\cpsat_course.py')
-}
+# Ordinary local generation always uses the Fast Go scheduler. The isolated
+# CP-SAT preview has its own read-only image and is not enabled by this launcher.
 Set-Location $backend
 & 'C:\Program Files\Go\bin\go.exe' run ./cmd/api
 exit $LASTEXITCODE

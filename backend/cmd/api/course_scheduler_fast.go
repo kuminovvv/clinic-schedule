@@ -36,7 +36,7 @@ func createCourseScheduleFast(start time.Time, plans []patientPlan, procedures m
 func createCourseScheduleFastAttempt(ctx context.Context, start time.Time, plans []patientPlan, procedures map[string]procedure, config settings, occupied []timeSlot, absences map[int]map[string]bool, rng *rand.Rand) (scheduleResponse, error) {
 	if hasAlternativePrerequisites(plans) {
 		if rng == nil {
-			rng = rand.New(rand.NewSource(20261129))
+			rng = courseSearchRNG(start, plans, procedures, config, occupied, absences)
 		}
 		return globalCourseAttempt(ctx, start, plans, procedures, config, occupied, absences, rng, 0)
 	}

@@ -4,6 +4,8 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")"
 bash -n deploy.sh
+source <(awk '/^restore_previous_configuration\(\) \{/ { capture=1 } capture { print } capture && /^}/ { exit }' deploy.sh)
+source <(awk '/^schedule_drafts_empty_or_absent\(\) \{/ { capture=1 } capture { print } capture && /^}/ { exit }' deploy.sh)
 source <(awk '/^finish\(\) \{/ { capture=1 } capture && /^trap / { exit } capture { print }' deploy.sh)
 declare -F finish >/dev/null
 root="$(mktemp -d)"
@@ -33,8 +35,24 @@ check_case() {
       case "$1" in
         stop) [[ "$mode" != stop_failed ]] ;;
         exec)
+          if [[ "${*: -1}" == *"to_regclass"* ]]; then
+            case "$mode" in
+              pre_drafts) echo f ;;
+              draft_check_failed) return 1 ;;
+              *) echo t ;;
+            esac
+            return
+          fi
+          if [[ "${*: -1}" == *"FROM schedule_drafts"* ]]; then
+            case "$mode" in
+              draft) echo f ;;
+              draft_rows_failed) return 1 ;;
+              *) echo t ;;
+            esac
+            return
+          fi
           case "$mode" in
-            safe) echo t ;;
+            safe|pre_drafts|draft|draft_check_failed|draft_rows_failed) echo t ;;
             alternatives|optional) echo f ;;
             db_failed) return 1 ;;
             *) return 1 ;;
@@ -55,6 +73,10 @@ check_case() {
 }
 
 check_case safe restored
+check_case pre_drafts restored
+check_case draft blocked
+check_case draft_check_failed blocked
+check_case draft_rows_failed blocked
 check_case alternatives blocked
 check_case optional blocked
 check_case db_failed blocked

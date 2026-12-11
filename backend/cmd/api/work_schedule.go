@@ -96,16 +96,7 @@ func (s settings) week() []workingDay {
 	if len(s.WorkWeek) == 7 {
 		return s.WorkWeek
 	}
-	// Legacy callers/tests without a configured week keep the old seven-day schedule.
-	// Actual persisted settings always contain all seven explicitly configured days.
-	week := defaultWorkWeek()
-	for i := range week {
-		week[i].Open = true
-		if i >= 5 {
-			week[i].Breaks = []weeklyBreak{{ID: "lunch", Name: "Обед", Start: "13:00", End: "14:00"}}
-		}
-	}
-	return week
+	return defaultWorkWeek()
 }
 
 func (s settings) dayAt(day time.Time) workingDay {

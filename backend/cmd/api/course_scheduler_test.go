@@ -16,7 +16,7 @@ func testCoursePlan(stay, count int, severity string, ids ...string) patientPlan
 func TestCourseScheduleSpreadsRepeatsAndAvoidsSameDay(t *testing.T) {
 	day := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
 	procedures := map[string]procedure{"p": {ID: "p", Name: "Терапия", DurationMinutes: 50, MinIntervalDays: 2, DefaultWeeklyCount: 3}}
-	result, err := createCourseSchedule(day, []patientPlan{testCoursePlan(7, 3, "medium", "p")}, procedures, settings{TimeStepMinutes: 10}, nil)
+	result, err := createCourseSchedule(day, []patientPlan{testCoursePlan(7, 3, "medium", "p")}, procedures, allDaysOpenTestSettings(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestCourseScheduleSpreadsRepeatsAndAvoidsSameDay(t *testing.T) {
 func TestCourseScheduleRejectsImpossibleCountAndSingleDayRepeat(t *testing.T) {
 	day := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
 	procedures := map[string]procedure{"p": {ID: "p", Name: "Терапия", DurationMinutes: 50, MinIntervalDays: 3, DefaultWeeklyCount: 2}}
-	result, err := createCourseSchedule(day, []patientPlan{testCoursePlan(4, 3, "medium", "p")}, procedures, settings{}, nil)
+	result, err := createCourseSchedule(day, []patientPlan{testCoursePlan(4, 3, "medium", "p")}, procedures, allDaysOpenTestSettings(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestCourseScheduleRejectsImpossibleCountAndSingleDayRepeat(t *testing.T) {
 		t.Fatalf("too many sessions should be reported: %+v", result)
 	}
 	dayPlan := testCoursePlan(1, 2, "medium", "p")
-	result, err = createCourseSchedule(day, []patientPlan{dayPlan}, procedures, settings{}, nil)
+	result, err = createCourseSchedule(day, []patientPlan{dayPlan}, procedures, allDaysOpenTestSettings(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

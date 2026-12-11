@@ -1,5 +1,11 @@
-.env
-.env.local
-*.exe
-*.test
-.git
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/api/
+cmd/api/**
+!cmd/api/*.go
+!migrations/
+migrations/**
+!migrations/*.sql
+**/*_test.go
