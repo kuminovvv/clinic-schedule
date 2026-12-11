@@ -1,7 +1,7 @@
 # SHA256 build/source input manifest; unsigned candidate, not a signed release
 # GENERATED_UTC 2026-12-11T07:28:19Z
 # BRANCH release/2026-12-production-readiness
-# BASE 52eeb82; the 494 listed inputs are the candidate snapshot committed on this branch
+# BASE 52eeb82; the 495 listed inputs are the candidate snapshot committed on this branch
 # Scope: backend API/migrations/CP-SAT source and tests, frontend app/build inputs, production/shadow deploy inputs and workflows, canonical CP-SAT reference inputs/certificates, and sanitized historical/current synthetic evidence. Generated result archives, legacy noncanonical bounded50_reference_v1 corpus, experimental Dockerfile, local secrets, and this self-referential manifest are excluded.
 # FILE_COUNT 495
 efefdca912031169e91db4493c01ae628b49262523c2c0fd343cdf185d8b73a1  .env.example
