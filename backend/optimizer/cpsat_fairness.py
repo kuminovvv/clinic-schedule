@@ -14,7 +14,7 @@ import sys
 import time
 
 from ortools.sat.python import cp_model
-from cpsat_grid_exact import validated_input, workday_origins, require, STAMP
+from cpsat_validation import validated_input, workday_origins, require, STAMP
 from cpsat_patient_bound import maximal_patterns, add_patterns
 
 
