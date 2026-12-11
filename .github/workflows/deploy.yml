@@ -214,7 +214,7 @@ jobs:
               echo "${service}_exists=false" >> "$GITHUB_OUTPUT"
             else
               echo "::error::Could not safely inspect $image; refusing to publish over an unverified tag."
-              printf '%s\\n' "$inspect_output" >&2
+              printf '%s\n' "$inspect_output" >&2
               exit 1
             fi
           done
