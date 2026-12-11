@@ -15,7 +15,7 @@ CP-SAT Preview — отдельный read-only сервис, а не альте
 - Сборка: `backend/Dockerfile.cpsat-preview`.
 - Запуск допускается только с `CLINIC_PREVIEW_ONLY_SERVER=1`, `CLINIC_COURSE_PREVIEW_OPTIMIZER=adaptive-cp-sat`, отдельно подготовленной БД с правами только на чтение и смонтированным `CLINIC_SHADOW_AUTH_FILE`.
 - При старте Preview пропускает миграции и заполнение каталога. Он принимает только `preview=true`, не сохраняет назначения и не публикует отчёты.
-- Обычный production backend не содержит Python/OR-Tools. Preview image копирует явный allowlist из девяти необходимых Python-модулей; benchmark-модули, тесты и эталонные наборы в него не входят.
+- Обычный production backend не содержит Python/OR-Tools. Preview image копирует явный allowlist из девяти необходимых Python-модулей, включая отдельный `cpsat_validation.py`; offline-диагностика `cpsat_grid_exact.py`, benchmark-модули, тесты и эталонные наборы в него не входят.
 - Preview image не публикуется и не разворачивается автоматически workflow релиза. Для shadow-испытаний требуется отдельное решение о запуске.
 
 `backend/Dockerfile.cpsat-experiment` предназначен только для локальных исследований. Не использовать его как production или shadow release image.
