@@ -3,7 +3,7 @@ package main
 // equalDayPlanContents ignores revision and patient row order. The order of
 // procedures within one patient remains significant for scheduling.
 func equalDayPlanContents(a, b dayPlan) bool {
-	if a.Date != b.Date || len(a.Plans) != len(b.Plans) {
+	if a.Date != b.Date || a.Name != b.Name || len(a.Plans) != len(b.Plans) {
 		return false
 	}
 	if (a.SelectedPatientNumber == nil) != (b.SelectedPatientNumber == nil) {
