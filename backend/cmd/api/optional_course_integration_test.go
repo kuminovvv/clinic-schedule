@@ -55,6 +55,13 @@ func TestOptionalCoursePersistenceIntegration(t *testing.T) {
 		if path == "/v1/procedures" {
 			req = catalogMutationRequest(t, api, method, path, bytes.NewReader(encoded))
 		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			r = scheduleAPIRequest(t, method, path, body, handle)
+			if r.Code != http.StatusOK {
+				t.Fatalf("%s %s: %d %s", method, path, r.Code, r.Body.String())
+			}
+			return r
+		}
 		handle(r, req)
 		if r.Code != http.StatusOK {
 			t.Fatalf("%s %s: %d %s", method, path, r.Code, r.Body.String())
@@ -169,12 +176,7 @@ func TestOptionalCoursePersistenceIntegration(t *testing.T) {
 	if err := db.QueryRow(ctx, snapshot, date).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := json.Marshal(scheduleRequest{Date: date})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRecorder()
-	api.generate(r, httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader(encoded)))
+	r := scheduleAPIRequest(t, http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date}, api.generate)
 	var refused scheduleResponse
 	if r.Code != http.StatusUnprocessableEntity || json.Unmarshal(r.Body.Bytes(), &refused) != nil {
 		t.Fatalf("incomplete save must be rejected: %d %s", r.Code, r.Body.String())

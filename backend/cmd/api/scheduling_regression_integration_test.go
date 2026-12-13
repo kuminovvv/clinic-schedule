@@ -81,6 +81,9 @@ func TestScheduleRegenerationPreservesManualChangesAndRollsBackOnClosures(t *tes
 		if path == "/v1/procedures" {
 			req = catalogMutationRequest(t, api, method, path, bytes.NewReader(body))
 		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			return scheduleAPIRequest(t, method, path, payload, handler)
+		}
 		response := httptest.NewRecorder()
 		handler(response, req)
 		return response

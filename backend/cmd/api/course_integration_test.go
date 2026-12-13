@@ -59,6 +59,9 @@ func TestCoursePersistenceIntegration(t *testing.T) {
 		if path == "/v1/procedures" {
 			request = catalogMutationRequest(t, api, method, path, bytes.NewReader(encoded))
 		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			return scheduleAPIRequest(t, method, path, body, handle)
+		}
 		handle(r, request)
 		return r
 	}
@@ -167,7 +170,7 @@ func TestEmptyCourseCannotReportSuccessfulGeneration(t *testing.T) {
 	db := isolatedScheduleDatabase(t)
 	api := &server{db: db}
 	date := "2099-02-03"
-	request := httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader([]byte(`{"date":"`+date+`"}`)))
+	request := httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader([]byte(`{"date":"`+date+`","preview":true}`)))
 	response := httptest.NewRecorder()
 	api.generate(response, request)
 	if response.Code != http.StatusUnprocessableEntity {
@@ -191,6 +194,9 @@ func TestFastGoPersistsCalendarCards(t *testing.T) {
 		req := httptest.NewRequest(method, path, bytes.NewReader(body))
 		if path == "/v1/procedures" {
 			req = catalogMutationRequest(t, api, method, path, bytes.NewReader(body))
+		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			return scheduleAPIRequest(t, method, path, payload, handler)
 		}
 		response := httptest.NewRecorder()
 		handler(response, req)
@@ -236,6 +242,9 @@ func TestFastOptimizerPersistsThreeThousandAppointments(t *testing.T) {
 		request := httptest.NewRequest(method, path, bytes.NewReader(body))
 		if path == "/v1/procedures" {
 			request = catalogMutationRequest(t, api, method, path, bytes.NewReader(body))
+		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			return scheduleAPIRequest(t, method, path, payload, handle)
 		}
 		handle(recorder, request)
 		return recorder

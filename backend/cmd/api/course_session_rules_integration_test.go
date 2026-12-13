@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
 func courseRulesRequest(t *testing.T, handler func(http.ResponseWriter, *http.Request), method, path, id string, value any) *httptest.ResponseRecorder {
 	t.Helper()
+	if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+		return scheduleAPIRequest(t, method, path, value, handler)
+	}
 	body, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +116,81 @@ func TestManualMoveAndCancellationKeepPrerequisitePairIntegration(t *testing.T) 
 	}
 }
 
+func TestManualCourseGridDoesNotBorrowAppointmentFromAnotherSameDatePlanIntegration(t *testing.T) {
+	db := isolatedScheduleDatabase(t)
+	api := &server{db: db}
+	ctx := context.Background()
+	const date = "2099-01-05"
+	if response := courseRulesCatalogSave(t, api, []procedure{
+		{ID: "grid-previous", Name: "Previous", DurationMinutes: 35, MinIntervalDays: 1, DefaultWeeklyCount: 7, Room: "room-b"},
+		{ID: "grid-target", Name: "Target", DurationMinutes: 30, MinIntervalDays: 1, DefaultWeeklyCount: 7, Room: "room-a"},
+	}); response.Code != http.StatusOK {
+		t.Fatalf("save procedures: %d %s", response.Code, response.Body.String())
+	}
+	createPlan := func(name string) dayPlan {
+		rec := identityAPIRequest(t, api, http.MethodPost, "/v1/day-plans", createDayPlanRequest{Date: date, Name: name}, api.createDayPlan, "")
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create plan %q: %d %s", name, rec.Code, rec.Body.String())
+		}
+		var plan dayPlan
+		if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	savePlan := func(plan dayPlan, patientNumber int) dayPlan {
+		plan.Plans = []patientPlan{{
+			PatientNumber: patientNumber, Severity: "medium", StayDays: 3,
+			ArrivalDate: date, DepartureDate: "2099-01-07",
+			ProcedureIDs:    []string{"grid-previous", "grid-target"},
+			ProcedureCounts: map[string]int{"grid-previous": 1, "grid-target": 1},
+		}}
+		rec := identityAPIRequest(t, api, http.MethodPut, "/v1/day-plans/"+plan.PlanID, plan, api.saveDayPlan, plan.PlanID)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("save plan %s: %d %s", plan.PlanID, rec.Code, rec.Body.String())
+		}
+		var saved dayPlan
+		if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	first := savePlan(createPlan("First"), 1)
+	second := savePlan(createPlan("Second"), 7)
+	if _, err := db.Exec(ctx, `INSERT INTO appointments
+		(id,title,start_at,end_at,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_plan_id,source_course_id,source_procedure_id,room,is_optional)
+		VALUES
+		('grid-other-plan','Previous', $1::timestamp, $2::timestamp,'blue','scheduled',true,false,7,$3::date,$4::uuid,$5::uuid,'grid-previous','room-b',false),
+		('grid-candidate','Target', $6::timestamp, $7::timestamp,'teal','scheduled',true,false,7,$3::date,$8::uuid,NULL,'grid-target','room-a',false)`,
+		date+" 09:00", date+" 09:35", date, second.PlanID, second.Plans[0].CourseID,
+		date+" 10:00", date+" 10:30", first.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	patientNumber := 7
+	candidate := appointment{
+		Title: "Target", StartAt: date + "T09:35", EndAt: date + "T10:05", Color: "teal",
+		Status: "scheduled", GeneratedByPlanner: true, PatientNumber: &patientNumber, Room: "room-a",
+	}
+	rejected := courseRulesRequest(t, api.saveAppointment, http.MethodPut, "/v1/appointments/grid-candidate", "grid-candidate", candidate)
+	if rejected.Code != http.StatusConflict || !strings.Contains(rejected.Body.String(), "calendar time step") {
+		t.Fatalf("another same-date plan must not satisfy the candidate's off-grid mandatory chain: %d %s", rejected.Code, rejected.Body.String())
+	}
+	var unchanged string
+	if err := db.QueryRow(ctx, `SELECT to_char(start_at,'YYYY-MM-DD"T"HH24:MI') FROM appointments WHERE id='grid-candidate'`).Scan(&unchanged); err != nil || unchanged != date+"T10:00" {
+		t.Fatalf("rejected cross-plan move changed the appointment: start=%q err=%v", unchanged, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO appointments
+		(id,title,start_at,end_at,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_plan_id,source_procedure_id,room,is_optional)
+		VALUES ('grid-same-plan','Previous in first plan',$1::timestamp,$2::timestamp,'blue','scheduled',true,false,7,$3::date,$4::uuid,'grid-previous','room-c',false)`,
+		date+" 09:00", date+" 09:35", date, first.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	accepted := courseRulesRequest(t, api.saveAppointment, http.MethodPut, "/v1/appointments/grid-candidate", "grid-candidate", candidate)
+	if accepted.Code != http.StatusOK {
+		t.Fatalf("a same-plan mandatory chain should still permit the off-grid continuation: %d %s", accepted.Code, accepted.Body.String())
+	}
+}
+
 func TestManualMoveRespectsRollingWeeklyCourseLimitIntegration(t *testing.T) {
 	db := isolatedScheduleDatabase(t)
 	api := &server{db: db}
@@ -160,11 +239,14 @@ func TestAbsenceMovesMandatoryPairTogetherIntegration(t *testing.T) {
 	if output.UnscheduledCount != 0 || output.RescheduledCount != 2 {
 		t.Fatalf("absence should relocate the entire pair: %+v", output)
 	}
+	if output.SnapshotToken == "" {
+		t.Fatal("absence preview did not return snapshotToken")
+	}
 	if output.Appointments[0].StartAt[:10] != "2099-01-06" || output.Appointments[1].StartAt[:10] != "2099-01-06" {
 		t.Fatalf("pair must relocate to the same following date: %+v", output.Appointments)
 	}
 	apply := courseRulesRequest(t, api.savePatientAbsence, "POST", "/v1/patient-absences", "", patientAbsence{
-		Date: day, PatientNumber: 1, From: day, To: day, Reason: "illness",
+		Date: day, PatientNumber: 1, From: day, To: day, Reason: "illness", SnapshotToken: output.SnapshotToken,
 	})
 	if apply.Code != 200 {
 		t.Fatalf("apply pair relocation: %d %s", apply.Code, apply.Body.String())

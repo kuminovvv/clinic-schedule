@@ -389,7 +389,7 @@ func TestCPPreviewReadOnlyAdaptiveRoomShortage(t *testing.T) {
 	}
 	// A normal generation must never use the separately configured preview
 	// solver. The incomplete normal generation rolls back on this fixture.
-	body, _ = json.Marshal(scheduleRequest{Date: date})
+	body, _ = json.Marshal(scheduleRequest{Date: date, SnapshotToken: result.SnapshotToken})
 	normal := httptest.NewRecorder()
 	api.generate(normal, httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader(body)))
 	if normal.Code != http.StatusUnprocessableEntity || calls != 1 {

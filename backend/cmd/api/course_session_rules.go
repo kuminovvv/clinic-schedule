@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Course constraints are scoped to an admission (source_plan_date), because
-// patient numbers can be reused on a different admission.
+// Course constraints are scoped to a stable admission UUID, because patient
+// numbers and plan dates can both be reused by independent treatment plans.
 type courseProcedureRule struct {
 	name         string
 	minDays      int
@@ -51,11 +51,13 @@ func validateManualCourseGrid(ctx context.Context, tx pgx.Tx, config settings, i
 	// chain after a procedure whose duration is not a multiple of the step.
 	if !item.Optional {
 		var followsMandatory bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM appointments a JOIN procedures p ON p.id=a.source_procedure_id
+		scopePredicate := appointmentCourseScopePredicate("a", 3, 4, 5)
+		query := fmt.Sprintf(`SELECT EXISTS(SELECT 1 FROM appointments a JOIN procedures p ON p.id=a.source_procedure_id
 			WHERE a.id<>$1 AND a.patient_number=$2 AND a.status='scheduled'
-			AND (a.source_plan_date=$3::date OR a.source_plan_date IS NULL)
-			AND NOT a.is_optional AND NOT p.is_optional AND a.start_at::date=$4::timestamp::date AND a.end_at=$4::timestamp)`,
-			item.ID, item.PatientNumber, item.SourcePlanDate, start).Scan(&followsMandatory)
+			AND %s
+			AND NOT a.is_optional AND NOT p.is_optional AND a.start_at::date=$6::timestamp::date AND a.end_at=$6::timestamp)`, scopePredicate)
+		err := tx.QueryRow(ctx, query,
+			item.ID, item.PatientNumber, item.SourceCourseID, item.SourcePlanID, item.SourcePlanDate, start).Scan(&followsMandatory)
 		if err != nil {
 			return err
 		}
@@ -66,15 +68,15 @@ func validateManualCourseGrid(ctx context.Context, tx pgx.Tx, config settings, i
 	return fmt.Errorf("course appointment start must match calendar time step")
 }
 
-func loadCourseRules(ctx context.Context, db courseConstraintQuerier, courseDate string, patient int) (map[string]courseProcedureRule, error) {
+func loadCourseRules(ctx context.Context, db courseConstraintQuerier, courseID string) (map[string]courseProcedureRule, error) {
 	rows, err := db.Query(ctx, `SELECT i.procedure_id,p.name,p.min_interval_days,p.default_weekly_count,
 			CASE WHEN d.severity='high' THEN COALESCE(i.prerequisite_procedure_id,'') ELSE '' END,
 			CASE WHEN d.severity='high' THEN i.prerequisite_alternative_ids ELSE '{}'::text[] END,
 			d.severity='high',p.is_relaxing
 		FROM day_plan_items i
-		JOIN day_plan_patients d ON d.schedule_date=i.schedule_date AND d.patient_number=i.patient_number
+		JOIN day_plan_patients d ON d.course_id=i.course_id
 		JOIN procedures p ON p.id=i.procedure_id
-		WHERE i.schedule_date=$1 AND i.patient_number=$2`, courseDate, patient)
+		WHERE i.course_id=$1`, courseID)
 	if err != nil {
 		return nil, err
 	}
@@ -93,14 +95,15 @@ func loadCourseRules(ctx context.Context, db courseConstraintQuerier, courseDate
 
 // The candidate replaces one existing appointment, or is nil when cancelling.
 // All rules are checked against the complete post-edit admission schedule.
-func validateProposedCourseSessions(ctx context.Context, tx courseConstraintQuerier, courseDate string, patient int, excludedID string, candidate *courseSession) error {
-	rules, err := loadCourseRules(ctx, tx, courseDate, patient)
+func validateProposedCourseSessions(ctx context.Context, tx courseConstraintQuerier, courseID, planID string, patient int, excludedID string, candidate *courseSession) error {
+	rules, err := loadCourseRules(ctx, tx, courseID)
 	if err != nil {
 		return err
 	}
+	scopePredicate := appointmentCourseScopePredicate("appointments", 1, 2, 3)
 	rows, err := tx.Query(ctx, `SELECT id,COALESCE(source_procedure_id,''),start_at,end_at,is_optional
-		FROM appointments WHERE source_plan_date=$1 AND patient_number=$2
-		AND status='scheduled' AND id<>$3`, courseDate, patient, excludedID)
+		FROM appointments WHERE `+scopePredicate+`
+		AND patient_number=$4 AND status='scheduled' AND id<>$5`, courseID, planID, "", patient, excludedID)
 	if err != nil {
 		return err
 	}

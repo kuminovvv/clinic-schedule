@@ -92,9 +92,7 @@ func testAbsencePatient(t *testing.T, api *server, date string, stayDays, sessio
 	if w.Code != 200 {
 		t.Fatalf("save plan: %d %s", w.Code, w.Body.String())
 	}
-	w = httptest.NewRecorder()
-	encoded, _ = json.Marshal(scheduleRequest{Date: date})
-	api.generate(w, httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader(encoded)))
+	w = scheduleAPIRequest(t, http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date}, api.generate)
 	if w.Code != 200 {
 		t.Fatalf("generate: %d %s", w.Code, w.Body.String())
 	}
@@ -131,6 +129,9 @@ func TestAbsencePreviewAndAtomicTargetedRelocationIntegration(t *testing.T) {
 	if err := json.Unmarshal(preview.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
+	if result.SnapshotToken == "" {
+		t.Fatal("absence preview did not return snapshotToken")
+	}
 	if result.AffectedCount != 1 || result.RescheduledCount != 1 || result.UnscheduledCount != 0 || len(result.Appointments) != 1 || result.Appointments[0].ID != movedID || result.Appointments[0].StartAt != expectedMovedTime {
 		t.Fatalf("targeted preview incorrect: %+v", result)
 	}
@@ -139,9 +140,10 @@ func TestAbsencePreviewAndAtomicTargetedRelocationIntegration(t *testing.T) {
 		t.Fatalf("preview persisted absence: %d, %v", absentCount, err)
 	}
 	input.Preview = false
+	input.SnapshotToken = result.SnapshotToken
 	applied := callAbsenceHandler(t, api, input)
 	if applied.Code != http.StatusOK {
-		t.Fatalf("apply: %d %s", applied.Code, applied.Body.String())
+		t.Fatalf("apply: %d %s", applied.Code, applied.Body)
 	}
 	var startMoved, startUnchanged string
 	if err := db.QueryRow(ctx, `SELECT to_char(start_at,'YYYY-MM-DD"T"HH24:MI') FROM appointments WHERE id=$1`, movedID).Scan(&startMoved); err != nil {
@@ -160,9 +162,7 @@ func TestAbsencePreviewAndAtomicTargetedRelocationIntegration(t *testing.T) {
 		t.Fatalf("absence not saved exactly once: %d %v", absentCount, err)
 	}
 	// A regular regeneration must still honor the persisted absence.
-	encoded, _ := json.Marshal(scheduleRequest{Date: date})
-	w := httptest.NewRecorder()
-	api.generate(w, httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader(encoded)))
+	w := scheduleAPIRequest(t, http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date}, api.generate)
 	if w.Code != 200 {
 		t.Fatalf("regenerate: %d %s", w.Code, w.Body.String())
 	}
@@ -182,7 +182,11 @@ func TestAbsenceCannotLoseSessionsWhenCourseIsFullIntegration(t *testing.T) {
 	if preview.Code != 200 || json.Unmarshal(preview.Body.Bytes(), &proposed) != nil || proposed.UnscheduledCount != 1 {
 		t.Fatalf("preview should report impossible relocation: %d %s", preview.Code, preview.Body.String())
 	}
+	if proposed.SnapshotToken == "" {
+		t.Fatal("absence preview did not return snapshotToken")
+	}
 	input.Preview = false
+	input.SnapshotToken = proposed.SnapshotToken
 	apply := callAbsenceHandler(t, api, input)
 	if apply.Code != 422 {
 		t.Fatalf("incomplete relocation must fail atomically: %d %s", apply.Code, apply.Body.String())
@@ -204,9 +208,15 @@ func TestAbsenceRejectsManuallyModifiedSessionsIntegration(t *testing.T) {
 	if _, err := db.Exec(ctx, `UPDATE appointments SET manually_modified=true WHERE source_plan_date='2099-01-05' AND start_at::date='2099-01-05'::date`); err != nil {
 		t.Fatal(err)
 	}
-	response := callAbsenceHandler(t, api, patientAbsence{Date: "2099-01-05", PatientNumber: 1, From: "2099-01-05", To: "2099-01-05", Reason: "illness"})
+	input := patientAbsence{Date: "2099-01-05", PatientNumber: 1, From: "2099-01-05", To: "2099-01-05", Reason: "illness"}
+	missingToken := callAbsenceHandler(t, api, input)
+	if missingToken.Code != http.StatusPreconditionRequired {
+		t.Fatalf("absence apply without preview token must be rejected: %d %s", missingToken.Code, missingToken.Body.String())
+	}
+	input.Preview = true
+	response := callAbsenceHandler(t, api, input)
 	if response.Code != http.StatusConflict {
-		t.Fatalf("manually edited appointment must be protected: %d %s", response.Code, response.Body.String())
+		t.Fatalf("preview must reject a manually edited appointment: %d %s", response.Code, response.Body.String())
 	}
 	var count int
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM patient_absences").Scan(&count); err != nil || count != 0 {
@@ -221,8 +231,16 @@ func TestAbsenceSurvivesPlanEditsAndDisappearsWhenPatientRemovedIntegration(t *t
 	date := "2099-01-05"
 	testAbsencePatient(t, api, date, 3, 2)
 	input := patientAbsence{Date: date, PatientNumber: 1, From: date, To: date, Reason: "illness"}
+	input.Preview = true
+	preview := callAbsenceHandler(t, api, input)
+	var previewResult absenceResult
+	if preview.Code != 200 || json.Unmarshal(preview.Body.Bytes(), &previewResult) != nil || previewResult.SnapshotToken == "" {
+		t.Fatalf("absence preview: %d %s", preview.Code, preview.Body.String())
+	}
+	input.Preview = false
+	input.SnapshotToken = previewResult.SnapshotToken
 	if r := callAbsenceHandler(t, api, input); r.Code != 200 {
-		t.Fatalf("absence: %d %s", r.Code, r.Body.String())
+		t.Fatalf("apply absence: %d %s", r.Code, r.Body.String())
 	}
 	plan, err := loadDayPlan(ctx, db, date)
 	if err != nil {
@@ -256,6 +274,36 @@ func TestAbsenceSurvivesPlanEditsAndDisappearsWhenPatientRemovedIntegration(t *t
 	}
 }
 
+func TestAbsenceApplyRejectsStalePreviewSnapshotIntegration(t *testing.T) {
+	db := isolatedScheduleDatabase(t)
+	api := &server{db: db}
+	ctx := context.Background()
+	const date = "2099-01-05"
+	testAbsencePatient(t, api, date, 3, 2)
+	input := patientAbsence{Date: date, PatientNumber: 1, From: date, To: date, Reason: "illness", Preview: true}
+	preview := callAbsenceHandler(t, api, input)
+	var result absenceResult
+	if preview.Code != http.StatusOK || json.Unmarshal(preview.Body.Bytes(), &result) != nil || result.SnapshotToken == "" {
+		t.Fatalf("absence preview: %d %s", preview.Code, preview.Body.String())
+	}
+	if _, err := db.Exec(ctx, `UPDATE appointments SET title=title || ' changed',updated_at=now() WHERE source_course_id=(SELECT course_id FROM day_plan_patients WHERE patient_number=1 LIMIT 1) AND status='scheduled'`); err != nil {
+		t.Fatal(err)
+	}
+	input.Preview = false
+	input.SnapshotToken = result.SnapshotToken
+	apply := callAbsenceHandler(t, api, input)
+	if apply.Code != http.StatusConflict {
+		t.Fatalf("stale absence preview must require a new preview: %d %s", apply.Code, apply.Body.String())
+	}
+	var absenceCount, scheduledCount int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM patient_absences").Scan(&absenceCount); err != nil || absenceCount != 0 {
+		t.Fatalf("stale preview must not save absence: count=%d err=%v", absenceCount, err)
+	}
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM appointments WHERE source_plan_date=$1 AND status='scheduled'", date).Scan(&scheduledCount); err != nil || scheduledCount != 2 {
+		t.Fatalf("stale preview must not relocate appointments: count=%d err=%v", scheduledCount, err)
+	}
+}
+
 func TestProcedureDurationPersistsAsTherapyAndPreparationIntegration(t *testing.T) {
 	db := isolatedScheduleDatabase(t)
 	ctx := context.Background()
@@ -278,5 +326,91 @@ func TestProcedureDurationPersistsAsTherapyAndPreparationIntegration(t *testing.
 	api.saveProcedures(r, catalogMutationRequest(t, api, http.MethodPut, "/v1/procedures", bytes.NewReader(encoded)))
 	if r.Code != 400 {
 		t.Fatalf("total reservation longer than 420 minutes must be rejected: %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestListPatientAbsencesRejectsMismatchedPlanDate(t *testing.T) {
+	f := newScheduleSupplementFixture(t, 1)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/v1/patient-absences?planId="+f.plan.PlanID+"&date=2099-08-04", nil)
+	f.api.listPatientAbsences(response, request)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("mismatched date and planId must return 409, got HTTP %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAbsenceCancelledOptionalHistorySurvivesReplaceAndPatientRemoval(t *testing.T) {
+	f := newScheduleSupplementFixture(t, 1)
+	ctx := context.Background()
+	if _, err := f.api.db.Exec(ctx, `INSERT INTO procedures(id,name,duration_minutes,preparation_minutes,is_relaxing,min_interval_days,default_weekly_count,default_session_count,room,is_optional)
+		VALUES('absence-optional-history','Optional treatment',30,0,false,1,7,1,'room-b',true)`); err != nil {
+		t.Fatal(err)
+	}
+	f.plan.Plans[0].ProcedureIDs = append(f.plan.Plans[0].ProcedureIDs, "absence-optional-history")
+	f.plan.Plans[0].ProcedureCounts["absence-optional-history"] = 1
+	response := identityAPIRequest(t, f.api, http.MethodPut, "/v1/day-plans/"+f.plan.PlanID, f.plan, f.api.saveDayPlan, f.plan.PlanID)
+	if response.Code != http.StatusOK {
+		t.Fatalf("add optional procedure: HTTP %d %s", response.Code, response.Body.String())
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &f.plan); err != nil {
+		t.Fatal(err)
+	}
+	f.generateInitial(t)
+
+	const optionalID = "absence-optional-history-appointment"
+	const optionalDate = "2099-08-04"
+	if _, err := f.api.db.Exec(ctx, "INSERT INTO appointments(id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_plan_id,source_course_id,source_procedure_id,room,is_optional) VALUES($1,$2,$3::timestamp,$4::timestamp,$5,$6,$7,true,false,71,$8::date,$9::uuid,$10::uuid,$11,$12,true)", optionalID, "Optional treatment", optionalDate+" 11:00", optionalDate+" 11:30", "", "blue", "scheduled", f.plan.Date, f.plan.PlanID, f.plan.Plans[0].CourseID, "absence-optional-history", "room-b"); err != nil {
+		t.Fatal(err)
+	}
+	absence := patientAbsence{PlanID: f.plan.PlanID, CourseID: f.plan.Plans[0].CourseID, Date: f.plan.Date, PatientNumber: 71, From: optionalDate, To: optionalDate, Reason: "illness", Preview: true}
+	response = callAbsenceHandler(t, f.api, absence)
+	var previewResult absenceResult
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &previewResult) != nil || previewResult.SnapshotToken == "" {
+		t.Fatalf("preview absence: HTTP %d %s", response.Code, response.Body.String())
+	}
+	absence.Preview = false
+	absence.SnapshotToken = previewResult.SnapshotToken
+	response = callAbsenceHandler(t, f.api, absence)
+	if response.Code != http.StatusOK {
+		t.Fatalf("apply absence: HTTP %d %s", response.Code, response.Body.String())
+	}
+	var result absenceResult
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.OptionalCancelledCount != 1 {
+		t.Fatalf("absence should cancel exactly one optional appointment: %+v", result)
+	}
+	var status string
+	var generated, manuallyModified bool
+	if err := f.api.db.QueryRow(ctx, "SELECT status,generated_by_planner,manually_modified FROM appointments WHERE id=$1", optionalID).Scan(&status, &generated, &manuallyModified); err != nil || status != "cancelled" || !generated || manuallyModified {
+		t.Fatalf("absence must create a cancelled automatic history row: status=%q generated=%v manual=%v err=%v", status, generated, manuallyModified, err)
+	}
+
+	preview := f.preview(t, "generate")
+	for _, removed := range preview.RemovedAppointments {
+		if removed.ID == optionalID {
+			t.Fatalf("replace preview must not classify absence-cancelled history as removed: %+v", preview)
+		}
+	}
+	applied := f.apply(t, "generate", preview)
+	if applied.Code != http.StatusOK {
+		t.Fatalf("apply replacement after absence: HTTP %d %s", applied.Code, applied.Body)
+	}
+	if err := f.api.db.QueryRow(ctx, "SELECT status FROM appointments WHERE id=$1", optionalID).Scan(&status); err != nil || status != "cancelled" {
+		t.Fatalf("replacement deleted absence-cancelled history: status=%q err=%v", status, err)
+	}
+
+	removedPlan := f.plan
+	removedPlan.Plans = []patientPlan{}
+	removedPlan.SelectedPatientNumber = nil
+	response = identityAPIRequest(t, f.api, http.MethodPut, "/v1/day-plans/"+removedPlan.PlanID, removedPlan, f.api.saveDayPlan, removedPlan.PlanID)
+	if response.Code != http.StatusOK {
+		t.Fatalf("remove patient after absence: HTTP %d %s", response.Code, response.Body.String())
+	}
+	var detached bool
+	if err := f.api.db.QueryRow(ctx, `SELECT status='cancelled' AND source_plan_id IS NULL AND source_course_id IS NULL AND source_plan_date IS NULL
+		FROM appointments WHERE id=$1`, optionalID).Scan(&detached); err != nil || !detached {
+		t.Fatalf("patient removal must detach, not delete, absence-cancelled history: detached=%v err=%v", detached, err)
 	}
 }
