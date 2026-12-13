@@ -7,6 +7,7 @@ const details = Array.from({length: 27}, (_, i) => ({
   reasonCode: "capacity", reason: "Поиск не нашёл подходящего окна.", recommendation: "Проверьте занятость кабинета.",
 }))
 const large = {searchStatus: "search_exhausted", scheduledCount: 73, unscheduledCount: 27,
+  operation: "replace", snapshotToken: "fixture-snapshot", addedCount: 0, preservedCount: 0, removedCount: 0, preservedAppointments: [], removedAppointments: [],
   unscheduledDetails: [...details, {...details[0], procedureId: "extra", procedureName: "Ароматерапия", missingCount: 2}],
   optionalRequestedCount: 12, optionalScheduledCount: 0, optionalSkippedCount: 12,
   warnings: ["Пациент 3: проверьте доступность кабинета.", "Общее замечание."], appointments: []}
@@ -32,7 +33,7 @@ export const verifyScheduleFeedback = async (browser, base) => {
     const panel = page.locator('[data-slot="sheet-content"]')
     const trigger = page.getByRole("button", {name: /Проверить предупреждения/})
     const run = async () => {
-      await page.getByRole("button", {name: "Составить курс процедур"}).click()
+      await page.getByRole("button", {name: "Составить расписание", exact: true}).click()
       const notice = page.locator('[data-slot="toast"]').filter({hasText: /Подробности — в «Проверить предупреждения»/})
       await notice.waitFor()
       assert.equal(await panel.count(), 0)
@@ -82,7 +83,15 @@ export const verifyScheduleFeedback = async (browser, base) => {
     assert.equal(await panel.locator("article").count(), 1)
     await close()
     mode = "save-error"
-    await run()
+    await page.getByRole("button", {name: "Составить расписание", exact: true}).click()
+    await panel.getByRole("heading", {name: "Предпросмотр нового расписания"}).waitFor()
+    assert.match(await panel.innerText(), /Все обязательные сеансы размещены/)
+    assert.doesNotMatch(await panel.innerText(), /замечаний: 1|Переместить|Отметьте ручные назначения/)
+    assert.match(await panel.innerText(), /Их отсутствие не блокирует сохранение/)
+    assert.equal(await trigger.count(), 0)
+    assert.deepEqual(requests, ["preview", "preview", "preview"])
+    await panel.getByRole("button", {name: "Составить расписание"}).click()
+    await panel.getByRole("heading", {name: "Полный график невозможен"}).waitFor()
     await panel.getByRole("heading", {name: "Полный график невозможен"}).waitFor()
     assert.match(await panel.innerText(), /99 из 100/)
     assert.equal(await panel.locator("article").count(), 1)
@@ -91,7 +100,8 @@ export const verifyScheduleFeedback = async (browser, base) => {
     await close()
     mode = "data-error"
     await run()
-    await panel.getByRole("heading", {name: "Проверьте назначения пациентов"}).waitFor()
+    await panel.getByRole("heading", {name: "Некорректный период лечения"}).waitFor()
+    assert.match(await panel.innerText(), /проверьте даты поступления и выезда/)
     assert.equal(await panel.getByRole("heading", {name: "Обязательные сеансы"}).count(), 0)
     await close()
     mode = "network-error"
@@ -100,6 +110,59 @@ export const verifyScheduleFeedback = async (browser, base) => {
     assert.deepEqual(requests, ["preview", "preview", "preview", "save", "preview", "preview"])
     assert.deepEqual(errors, [])
     console.log("PASS: 27 missing rows, optional separation, mobile/themes, reopen/retry, save-time 422, data and network errors")
+  } finally {
+    await page.close()
+  }
+}
+
+export const verifyManualAppointmentSelection = async (browser, base) => {
+  const page = await browser.newPage({viewport:{width:1440,height:900}})
+  const requests = []
+  const manual = {id:"manual-keep-1",title:"Ручной сеанс",startAt:"2026-12-08T10:00",endAt:"2026-12-08T10:30",patientNumber:3,room:"Кабинет 3",generatedByPlanner:false}
+  const automatic = {id:"automatic-old-1",title:"Автоматический сеанс",startAt:"2026-12-08T11:00",endAt:"2026-12-08T11:30",patientNumber:3,room:"Кабинет 3",generatedByPlanner:true}
+  const appointment = id => ({id,title:`Новый сеанс ${id}`,startAt:"2026-12-09T10:00",endAt:"2026-12-09T10:30",patientNumber:3,room:"Кабинет 3"})
+  const response = (keepManual) => ({
+    operation:"replace",snapshotToken:keepManual?"manual-all":"manual-none",searchStatus:"complete",
+    scheduledCount:2,unscheduledCount:0,warnings:[],optionalRequestedCount:0,optionalScheduledCount:0,optionalSkippedCount:0,
+    addedCount:keepManual?1:2,preservedCount:keepManual?1:0,removedCount:keepManual?1:2,
+    appointments:keepManual?[appointment("new-a")]:[appointment("new-a"),appointment("new-b")],
+    preservedAppointments:keepManual?[manual]:[],removedAppointments:keepManual?[automatic]:[automatic,manual],
+    selectableAppointments:[manual],preserveAppointmentIds:keepManual?[manual.id]:[],
+    selectionRequired:keepManual,selectionConflict:keepManual?"Ручной дополнительный сеанс пересекается с обязательным назначением.":undefined,
+  })
+  page.on("pageerror",error=>requests.push({pageError:error.message}))
+  await page.route("**/api/backend/v1/schedules/generate",async route=>{
+    const body=route.request().postDataJSON()
+    requests.push({preview:body.preview===true,ids:body.preserveAppointmentIds,token:body.snapshotToken})
+    if(body.preview===true) return route.fulfill({status:200,json:body.preserveAppointmentIds===undefined?response(true):response(body.preserveAppointmentIds.includes(manual.id))})
+    return route.fulfill({status:200,json:response(false)})
+  })
+  try {
+    await page.goto(`${base}/schedule/patients`)
+      await page.getByRole("button",{name:"Составить расписание",exact:true}).click()
+    await page.locator('[data-slot="toast"]').filter({hasText:"Конфликт ручных назначений"}).waitFor()
+    await page.getByRole("button",{name:/Проверить предупреждения/}).click()
+    const panel=page.locator('[data-slot="sheet-content"]')
+    const checkbox=panel.getByRole("checkbox",{name:/Пациент 3.*Ручной сеанс/})
+    await checkbox.waitFor()
+    assert.equal(await checkbox.isChecked(),true,"All manual sessions should be selected for preservation by default")
+    await panel.getByRole("button",{name:"Пересчитать предпросмотр",exact:true}).waitFor()
+    assert.equal(await panel.getByRole("button",{name:"Составить расписание",exact:true}).count(),0,"A conflicting default selection must not be applied")
+    await checkbox.uncheck()
+    assert.equal(await panel.getByRole("button",{name:"Составить расписание",exact:true}).count(),0,"A changed selection must not apply the old preview")
+    assert.equal(await panel.getByText("Добавить", {exact:true}).count(),0,"Old diff must be hidden after changing selection")
+    await panel.getByRole("button",{name:"Пересчитать предпросмотр",exact:true}).click()
+    await panel.getByRole("button",{name:"Составить расписание",exact:true}).waitFor()
+    assert.equal(await checkbox.isChecked(),false,"The refreshed preview must retain the user's explicit empty selection")
+    await panel.getByRole("button",{name:"Составить расписание",exact:true}).click()
+    await page.locator('[data-slot="toast"][data-type="success"]').waitFor()
+    await page.waitForURL(url=>url.pathname==="/")
+    assert.deepEqual(requests,[
+      {preview:true,ids:undefined,token:undefined},
+      {preview:true,ids:[],token:undefined},
+      {preview:false,ids:[],token:"manual-none"},
+    ])
+    console.log("PASS: manual sessions default to preserved; deselection requires a fresh preview and is bound to apply")
   } finally {
     await page.close()
   }

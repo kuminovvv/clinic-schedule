@@ -118,9 +118,17 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Audit production dependencies
         run: pnpm audit --prod
+      - name: Audit all dependencies
+        run: pnpm audit
       - name: Typecheck
         # The clean GitHub runner has no .next/types until Next generates them.
         run: pnpm exec next typegen && pnpm exec tsc --noEmit
+      - name: Test calendar default start grid
+        run: pnpm run test:calendar-default-start
+      - name: Test schedule preview contract
+        run: pnpm run test:schedule-feedback
+      - name: Test calendar resize identity scope
+        run: pnpm run test:week-grid-resize-scope
       - name: Lint
         run: pnpm run lint
       - name: Check API error notifications

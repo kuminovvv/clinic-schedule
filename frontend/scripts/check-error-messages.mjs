@@ -30,7 +30,11 @@ const cases = [
   [{status:400, reason:"linked procedures must preserve their relaxing or non-relaxing role",path:"/v1/procedures",method:"PUT"}, "Процедура участвует в обязательной подготовке"],
   [{status:400, reason:"invalid procedure prerequisite alternatives",path:"/v1/day-plans",method:"PUT"}, "Проверьте альтернативную подготовку"],
   [{status:422, reason:"prerequisite alternatives must be mandatory relaxing procedures",path:"/v1/day-plans",method:"PUT"}, "Проверьте альтернативную подготовку"],
-  [{status:422, reason:"invalid treatment period",path:"/v1/schedules/generate",method:"POST"}, "Проверьте назначения пациентов"],
+  [{status:422, reason:"invalid treatment period",path:"/v1/schedules/generate",method:"POST"}, "Некорректный период лечения"],
+  [{status:400, reason:"invalid day plan",path:"/v1/day-plans/active",method:"PUT"}, "Не удалось сохранить рабочий план"],
+  [{status:400, reason:"patient 6 stayDays does not match the date range",path:"/v1/day-plans/active",method:"PUT"}, "Некорректный период лечения"],
+  [{status:422, reason:'patient 3 needs at least 5 sessions of relaxing procedure "Бассейн"',path:"/v1/schedules/generate",method:"POST"}, "Недостаточно расслабляющих сеансов"],
+  [{status:400, reason:"unexpected validation",path:"/v1/schedules/generate",method:"POST"}, "Не удалось проверить расписание"],
 ]
 
 for (const [request, title] of cases) {
@@ -43,3 +47,5 @@ console.log(`OK: ${cases.length} API errors have clear Russian-language messages
 const exhausted = explainApiError(cases[6][0])
 assert.match(exhausted.description, /Невозможность не доказана/)
 assert.match(explainApiError(cases[7][0]).description, /Кабинет вмещает только три сеанса/)
+assert.match(explainApiError(cases.find(([request]) => request.reason?.startsWith("patient 6"))[0]).description, /Пациент № 6/)
+assert.match(explainApiError(cases.find(([request]) => request.reason?.startsWith("patient 3"))[0]).description, /Пациент № 3.*Бассейн.*5 сеансов/)
