@@ -1,11 +1,11 @@
-import {useEffect, useRef} from "react"
+import {useEffect, useRef, useState} from "react"
 import {useRouter} from "next/navigation"
 import type {Procedure} from "@/entities/procedure"
 import {BackendRequestError} from "@/shared/api/backend-client"
 import {notify} from "@/shared/lib/notifications"
 import type {PatientPlan} from "../model/types"
 import {notifyGenerationResult, requestSchedule, useGenerationFeedback} from "./use-generation-feedback"
-import {shortPlanIssue} from "../model/generation-feedback"
+import {confirmationFeedback, shortPlanIssue} from "../model/generation-feedback"
 import {useCourseVersion} from "./use-course-version"
 
 type UseScheduleGenerationProps = {
@@ -13,7 +13,7 @@ type UseScheduleGenerationProps = {
   procedureDrafts: Procedure[]
   saveProcedureDrafts: (procedures: Procedure[]) => Promise<boolean>
   selectedPatientNumber: number | null
-  dateKey: string
+  getPlanId: () => string
   validProcedures: boolean
   validPlans: boolean
   planIssue: string | null
@@ -22,27 +22,34 @@ type UseScheduleGenerationProps = {
   setSaveError: (hasError: boolean) => void
   planConflictRef: {current: boolean}
   setPlanConflict: (hasConflict: boolean) => void
-  flushProcedureSaves: () => Promise<boolean>
-  procedureSaveFailed: {current: boolean}
   planSaveQueue: {current: Promise<void>}
   planSaveTimerRef: {current: number | null}
-  lastSavedPlan: {current: string}
-  savePlanDraft: (plans: PatientPlan[], patientNumber: number | null) => Promise<void>
+  savePlanDraft: (plans: PatientPlan[], patientNumber: number | null) => Promise<string>
 }
 
 export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
   const router = useRouter()
   const {
-    plans, procedureDrafts, saveProcedureDrafts, selectedPatientNumber, dateKey,
+    plans, procedureDrafts, saveProcedureDrafts, selectedPatientNumber, getPlanId,
     validProcedures, validPlans, planIssue, isGenerating, setIsGenerating, setSaveError,
-    planConflictRef, setPlanConflict, flushProcedureSaves, procedureSaveFailed,
-    planSaveQueue, planSaveTimerRef, lastSavedPlan, savePlanDraft,
+    planConflictRef, setPlanConflict,
+    planSaveQueue, planSaveTimerRef, savePlanDraft,
   } = props
   const savedProcedures = procedureDrafts.map((procedure) => ({...procedure, name: procedure.name.trim()}))
-  const {version: courseVersion, currentVersion} = useCourseVersion(JSON.stringify({dateKey, plans, procedureDrafts: savedProcedures}))
+  // A newly assigned server UUID is not an edit of the course content.
+  const {version: courseVersion, currentVersion} = useCourseVersion(JSON.stringify({plans: plans.map(plan => {const content = {...plan}; delete content.courseId; return content}), procedureDrafts: savedProcedures}))
+  const courseIdentityKey = JSON.stringify(plans.map(({patientNumber, courseId}) => [patientNumber, courseId ?? ""]))
   const activeRef = useRef(false)
   const mountedRef = useRef(false)
-  const feedback = useGenerationFeedback(courseVersion, procedureDrafts.filter(item => item.isOptional).map(item => item.id))
+  const feedback = useGenerationFeedback(courseVersion, procedureDrafts.filter(item => item.isOptional).map(item => item.id), courseIdentityKey)
+  const [selectedManualAppointmentIds, setSelectedManualAppointmentIds] = useState<string[]>([])
+  const previewSelection = feedback.notice?.report.result?.preserveAppointmentIds ?? []
+  const selectedManualSignature = [...selectedManualAppointmentIds].sort().join("\u0000")
+  const previewManualSignature = [...previewSelection].sort().join("\u0000")
+  const selectionReport = feedback.notice?.report
+  const manualSelectionDirty = (selectionReport?.kind === "confirmation" || selectionReport?.kind === "incomplete") &&
+    selectionReport.result?.operation === "replace" &&
+    (selectionReport.result.selectionRequired === true || selectedManualSignature !== previewManualSignature)
 
   useEffect(() => {
     mountedRef.current = true
@@ -50,10 +57,15 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
   }, [])
 
   const current = (version: number) => mountedRef.current && currentVersion.current === version && !planConflictRef.current
-  const finishGeneration = async (version: number) => {
+  const finishGeneration = async (version: number, preview: NonNullable<NonNullable<typeof feedback.notice>["report"]["result"]>) => {
     if (!current(version)) return
     try {
-      const result = await requestSchedule(dateKey, false)
+      if (!preview.snapshotToken) {
+        feedback.present({kind: "error", title: "Предпросмотр устарел", description: "Не найден контрольный снимок расписания. Запустите проверку ещё раз.", warnings: []}, version)
+        return
+      }
+      const result = await requestSchedule(false, getPlanId(), preview.snapshotToken,
+        preview.operation === "replace" ? preview.preserveAppointmentIds ?? [] : undefined)
       if (!mountedRef.current) return
       if (result.unscheduledCount > 0) {
         feedback.presentIncomplete(result, version)
@@ -61,18 +73,24 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
       }
       notifyGenerationResult(result)
       feedback.clear()
-      if (current(version)) router.push("/?date=" + dateKey)
+      setSelectedManualAppointmentIds([])
+      if (current(version)) router.push("/")
     } catch (error) {
       if (mountedRef.current) feedback.presentError(error, version, "save")
     }
   }
 
   const confirmGeneration = async () => {
-    if (activeRef.current || isGenerating || feedback.stale || feedback.notice?.report.kind !== "confirmation" || !current(courseVersion)) return
+    if (activeRef.current || isGenerating || !validPlans || !validProcedures || feedback.stale || manualSelectionDirty || feedback.notice?.report.kind !== "confirmation" || !current(courseVersion)) return
+    const preview = feedback.notice.report.result
+    if (!preview?.snapshotToken || preview.selectionRequired) {
+      feedback.present({kind: "error", title: "Предпросмотр устарел", description: "Сформируйте новый предпросмотр перед применением изменений.", warnings: []})
+      return
+    }
     activeRef.current = true
     setIsGenerating(true)
     try {
-      await finishGeneration(courseVersion)
+      await finishGeneration(courseVersion, preview)
     } finally {
       activeRef.current = false
       if (mountedRef.current) setIsGenerating(false)
@@ -91,7 +109,7 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     }
     try {
       await planSaveQueue.current
-      if (JSON.stringify({plans, selectedPatientNumber}) !== lastSavedPlan.current) await savePlanDraft(plans, selectedPatientNumber)
+      await savePlanDraft(plans, selectedPatientNumber)
       setSaveError(false)
       return true
     } catch (error) {
@@ -105,24 +123,7 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     }
   }
 
-  const changeCourseDate = async (nextDate: string) => {
-    const date = new Date(`${nextDate}T00:00:00Z`)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== nextDate || nextDate === dateKey || isGenerating) return
-    try {
-      if (!(await flushProcedureSaves()) || procedureSaveFailed.current) return
-      if (!(await flushPlanSaves())) return
-      router.push(`/schedule/patients?date=${encodeURIComponent(nextDate)}`)
-    } catch (error) {
-      setSaveError(true)
-      if (error instanceof BackendRequestError && error.status === 409) {
-        planConflictRef.current = true
-        setPlanConflict(true)
-        notify.error("Данные изменились в другом окне", "Автосохранение остановлено, чтобы не потерять изменения. Обновите страницу.")
-      }
-    }
-  }
-
-  const submit = async () => {
+  const previewSchedule = async () => {
     if (!validPlans) {
       feedback.present({kind: "validation", title: "Проверьте назначения пациентов",
         description: "Исправьте перечисленные пункты перед расчётом.", warnings: []})
@@ -137,6 +138,7 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
       window.clearTimeout(planSaveTimerRef.current)
       planSaveTimerRef.current = null
     }
+    let previewIdentityKey = courseIdentityKey
     try {
       try {
         if (!(await saveProcedureDrafts(savedProcedures))) {
@@ -146,7 +148,7 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
         }
         await planSaveQueue.current
         if (!current(courseVersion)) return
-        await savePlanDraft(plans, selectedPatientNumber)
+        previewIdentityKey = await savePlanDraft(plans, selectedPatientNumber)
         setSaveError(false)
       } catch (error) {
         setSaveError(true)
@@ -158,22 +160,23 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
         return
       }
       if (!current(courseVersion) || !plans.some((plan) => plan.procedureIds.length)) return
-      const preview = await requestSchedule(dateKey, true)
+      // Bind this preview to the UUIDs returned by the server-side plan save.
+      const preview = await requestSchedule(true, getPlanId())
       if (!mountedRef.current) return
+      setSelectedManualAppointmentIds(preview.preserveAppointmentIds ?? [])
       if (preview.unscheduledCount > 0) {
-        feedback.presentIncomplete(preview, courseVersion)
-        return
-      }
-      if (preview.warnings?.length) {
-        feedback.present({kind: "confirmation", title: "Проверьте ограничения курса",
-          description: "Предварительный расчёт завершён. Ознакомьтесь с предупреждениями перед сохранением.", result: preview, warnings: preview.warnings}, courseVersion)
+        feedback.presentIncomplete(preview, courseVersion, previewIdentityKey)
         return
       }
       if (!current(courseVersion)) {
-        notify.constraint("Назначения изменились", "Проверьте курс и нажмите «Составить курс процедур» ещё раз.")
+        notify.constraint("Назначения изменились", "Проверьте курс и сформируйте новый предпросмотр.")
         return
       }
-      await finishGeneration(courseVersion)
+      if (!preview.snapshotToken) {
+        feedback.present({kind: "error", title: "Не удалось проверить актуальность расписания", description: "Сервер не вернул контрольный снимок. Изменения не применены.", warnings: []}, courseVersion, previewIdentityKey)
+        return
+      }
+      feedback.present(confirmationFeedback(preview), courseVersion, previewIdentityKey)
     } catch (error) {
       if (mountedRef.current) feedback.presentError(error, courseVersion, "preview")
     } finally {
@@ -182,5 +185,48 @@ export const useScheduleGeneration = (props: UseScheduleGenerationProps) => {
     }
   }
 
-  return {changeCourseDate, flushPlanSaves, submit, feedback, confirmGeneration}
+  const changeManualSelection = (ids: string[]) => {
+    setSelectedManualAppointmentIds([...new Set(ids)].sort())
+  }
+
+  const refreshManualPreview = async () => {
+    const report = feedback.notice?.report
+    if (!manualSelectionDirty || activeRef.current || isGenerating || feedback.stale ||
+        !report || (report.kind !== "confirmation" && report.kind !== "incomplete") ||
+        report.result?.operation !== "replace" ||
+        !current(courseVersion)) return
+    activeRef.current = true
+    setIsGenerating(true)
+    feedback.clear()
+    try {
+      const preview = await requestSchedule(true, getPlanId(), undefined, selectedManualAppointmentIds)
+      if (!mountedRef.current) return
+      if (preview.unscheduledCount > 0) {
+        setSelectedManualAppointmentIds(preview.preserveAppointmentIds ?? selectedManualAppointmentIds)
+        feedback.presentIncomplete(preview, courseVersion)
+        feedback.setOpen(true)
+        return
+      }
+      if (!current(courseVersion)) {
+        notify.constraint("Назначения изменились", "Проверьте курс и сформируйте новый предпросмотр.")
+        return
+      }
+      if (!preview.snapshotToken) {
+        feedback.present({kind: "error", title: "Не удалось проверить актуальность расписания", description: "Сервер не вернул контрольный снимок. Изменения не применены.", warnings: []}, courseVersion)
+        return
+      }
+      setSelectedManualAppointmentIds(preview.preserveAppointmentIds ?? selectedManualAppointmentIds)
+      feedback.present(confirmationFeedback(preview), courseVersion)
+      feedback.setOpen(true)
+    } catch (error) {
+      if (mountedRef.current) feedback.presentError(error, courseVersion, "preview")
+    } finally {
+      activeRef.current = false
+      if (mountedRef.current) setIsGenerating(false)
+    }
+  }
+
+  const submit = () => previewSchedule()
+
+  return {flushPlanSaves, submit, feedback, confirmGeneration, selectedManualAppointmentIds, manualSelectionDirty, changeManualSelection, refreshManualPreview}
 }

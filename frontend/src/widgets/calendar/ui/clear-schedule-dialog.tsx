@@ -1,5 +1,3 @@
-"use client"
-
 import {Button} from "@/shared/ui/shadcn/button"
 import {
     Dialog,
@@ -17,7 +15,8 @@ type ClearScheduleDialogProps = {
     onConfirm: () => void
 }
 
-export function ClearScheduleDialog({open, pending, onClose, onConfirm}: ClearScheduleDialogProps) {
+export const ClearScheduleDialog = (props: ClearScheduleDialogProps) => {
+    const {open, pending, onClose, onConfirm} = props
     return (
         <Dialog onOpenChange={(nextOpen) => !nextOpen && !pending && onClose()} open={open}>
             <DialogContent className="sm:max-w-md" showCloseButton={!pending}>

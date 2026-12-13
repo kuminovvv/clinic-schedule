@@ -49,11 +49,12 @@ export function CalendarSettingsPage({initialSettings}: {initialSettings: Calend
   const hiddenHours = opened.length > 0 && (earliest < settings.displayStartHour * 60 || latest > settings.displayEndHour * 60)
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-5" ref={trackRef}>
-      <section className="sticky flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white" ref={panelRef} style={panelStyle}>
-        <header className="shrink-0 border-b border-slate-100 px-4 py-4 sm:px-6">
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">График работы</h1>
-          <p className="mt-1 text-sm text-slate-500">Выберите день и настройте часы приёма. Изменения сохраняются автоматически.</p>
+    <div className="mx-auto w-full max-w-[1440px] px-5 py-6 xl:px-8" ref={trackRef}>
+        <section className="sticky flex min-h-0 flex-col overflow-hidden rounded-[18px] border border-site-border bg-site-surface shadow-[0_1px_2px_rgb(15_23_42_/_3%),0_8px_24px_rgb(15_23_42_/_3%)]" ref={panelRef} style={panelStyle}>
+        <header className="shrink-0 border-b border-slate-100 px-6 py-5 sm:px-8">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-site-muted">Настройки расписания</p>
+          <h1 className="mt-1 text-[26px] font-semibold tracking-tight text-slate-950">График работы</h1>
+          <p className="mt-1 text-sm text-slate-500">Настройте часы приёма, перерывы и отображение календаря. Изменения сохраняются автоматически.</p>
         </header>
 
         <div className="min-h-0 flex-1 overflow-hidden" ref={viewportRef}>

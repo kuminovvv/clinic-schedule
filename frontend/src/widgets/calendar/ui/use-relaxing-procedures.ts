@@ -4,14 +4,14 @@ import {useEffect, useState} from "react"
 import type {Procedure} from "@/entities/procedure"
 import {getClientData} from "@/shared/api/backend-client"
 
-export const useRelaxingProcedures = () => {
-  const [relaxingIds, setRelaxingIds] = useState<Set<string>>(new Set())
+export const useCalendarProcedures = () => {
+  const [procedures, setProcedures] = useState<Procedure[]>([])
   useEffect(() => {
     let active = true
     const refresh = async () => {
       try {
         const procedures = await getClientData<Procedure[]>("/v1/procedures")
-        if (active) setRelaxingIds(new Set(procedures.filter((procedure) => procedure.isRelaxing).map((procedure) => procedure.id)))
+        if (active) setProcedures(procedures)
       } catch {
         // Retain the last known catalog on a network failure.
       }
@@ -26,5 +26,5 @@ export const useRelaxingProcedures = () => {
       document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])
-  return relaxingIds
+  return procedures
 }

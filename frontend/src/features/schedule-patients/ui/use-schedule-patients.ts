@@ -12,11 +12,18 @@ import {applyCatalogPrerequisites, getPatientPlanIssues, initialProcedureSession
 import {shortPlanIssue} from "../model/generation-feedback"
 
 const planContentKey = (plans: PatientPlan[], selectedPatientNumber: number | null) =>
-    JSON.stringify({plans, selectedPatientNumber})
+    JSON.stringify({plans: plans.map((plan) => {const content = {...plan}; delete content.courseId; return content}), selectedPatientNumber})
 
-export const useSchedulePatients = ({procedures, catalogRevision, initialPlan, dateKey}: {procedures: Procedure[]; catalogRevision: number; initialPlan: SavedDayPlan; dateKey: string}) => {
+const courseIdentityKey = (plans: PatientPlan[]) => JSON.stringify(
+    plans.map(({patientNumber, courseId}) => [patientNumber, courseId ?? ""]),
+)
+
+export const useSchedulePatients = ({procedures, catalogRevision, initialPlan}: {procedures: Procedure[]; catalogRevision: number; initialPlan: SavedDayPlan}) => {
     const [plans, setPlans] = useState<PatientPlan[]>(initialPlan.plans)
-    const {procedureDrafts, procedureSaveFailed, procedureSaveError, procedureSaving, catalogConflict,
+    const planId = initialPlan.planId ?? ""
+    const planIdRef = useRef(planId)
+    const planName = "Рабочий план"
+    const {procedureDrafts, procedureSaveError, procedureSaving, catalogConflict,
         validProcedures, updateProcedure, addProcedure, removeProcedure, flushProcedureSaves, retryProcedureSave, saveProcedureDrafts} = useProcedureCatalog(procedures, catalogRevision, plans, setPlans)
     const [selectedPatientNumber, setSelectedPatientNumber] = useState<number | null>(initialPlan.selectedPatientNumber)
     const [saveError, setSaveError] = useState(false)
@@ -27,7 +34,7 @@ export const useSchedulePatients = ({procedures, catalogRevision, initialPlan, d
     const planSaveQueue = useRef(Promise.resolve())
     const planSaveTimer = useRef<number | null>(null)
     const planConflictRef = useRef(false)
-    const planIssues = getPatientPlanIssues(plans, procedureDrafts, dateKey)
+    const planIssues = getPatientPlanIssues(plans, procedureDrafts)
     const planIssue = planIssues[0] ?? null
     const previousIssueRef = useRef(planIssue)
 
@@ -40,20 +47,29 @@ export const useSchedulePatients = ({procedures, catalogRevision, initialPlan, d
         return () => window.clearTimeout(timer)
     }, [planIssue])
 
-    const savePlanDraft = useCallback(async (draftPlans: PatientPlan[], draftSelectedPatientNumber: number | null) => {
+    const savePlanDraft = useCallback(async (draftPlans: PatientPlan[], draftSelectedPatientNumber: number | null): Promise<string> => {
         const contentKey = planContentKey(draftPlans, draftSelectedPatientNumber)
-        if (contentKey === lastSavedPlan.current || planConflictRef.current) return
-        const saved = await sendBackendRequest<SavedDayPlan>("/v1/day-plans", "PUT", {
-            date: dateKey,
+        if (contentKey === lastSavedPlan.current || planConflictRef.current) return courseIdentityKey(draftPlans)
+        if (!planIdRef.current) throw new Error("The active treatment workspace ID is missing")
+        const saved = await sendBackendRequest<SavedDayPlan>("/v1/day-plans/active", "PUT", {
             revision: planRevision.current,
             selectedPatientNumber: draftSelectedPatientNumber,
             plans: draftPlans,
         })
-        if (saved) {
-            planRevision.current = saved.revision
-            lastSavedPlan.current = contentKey
-        }
-    }, [dateKey])
+        if (!saved) throw new Error("Backend returned an empty saved treatment plan")
+        planRevision.current = saved.revision
+        const courseIds = new Map(saved.plans.map((plan) => [plan.patientNumber, plan.courseId]))
+        const savedPlans = draftPlans.map((plan) => {
+            const courseId = courseIds.get(plan.patientNumber) ?? plan.courseId
+            return courseId && courseId !== plan.courseId ? {...plan, courseId} : plan
+        })
+        setPlans((current) => current.map((plan) => {
+            const savedPlan = savedPlans.find((candidate) => candidate.patientNumber === plan.patientNumber)
+            return savedPlan && savedPlan.courseId !== plan.courseId ? {...plan, courseId: savedPlan.courseId} : plan
+        }))
+        lastSavedPlan.current = contentKey
+        return courseIdentityKey(savedPlans)
+    }, [])
 
     useEffect(() => {
         if (planContentKey(plans, selectedPatientNumber) === lastSavedPlan.current || planConflictRef.current || planIssue) return
@@ -158,12 +174,12 @@ export const useSchedulePatients = ({procedures, catalogRevision, initialPlan, d
         }))
     }
     const validPlans = planIssue === null
-    const {changeCourseDate, flushPlanSaves, submit, feedback, confirmGeneration} = useScheduleGeneration({
-        plans, procedureDrafts, saveProcedureDrafts, selectedPatientNumber, dateKey,
+    const {flushPlanSaves, submit, feedback, confirmGeneration, selectedManualAppointmentIds, manualSelectionDirty, changeManualSelection, refreshManualPreview} = useScheduleGeneration({
+        plans, procedureDrafts, saveProcedureDrafts, selectedPatientNumber, getPlanId: () => planIdRef.current,
         validProcedures, validPlans, planIssue, isGenerating, setIsGenerating, setSaveError,
-        planConflictRef, setPlanConflict, procedureSaveFailed, flushProcedureSaves,
-        planSaveQueue, planSaveTimerRef: planSaveTimer, lastSavedPlan, savePlanDraft,
+        planConflictRef, setPlanConflict,
+        planSaveQueue, planSaveTimerRef: planSaveTimer, savePlanDraft,
     })
 
-    return {plans, procedureDrafts, selectedPatientNumber, setSelectedPatientNumber, saveError: saveError || procedureSaveError, procedureSaveError, procedureSaving, catalogConflict, retryProcedureSave, planIssue, planIssues, planConflict, isGenerating, addPatient, removePatient, changeSeverity, changeTreatmentRange, changeProcedureCount, changeProcedurePrerequisite, toggleProcedure, updateProcedure, addProcedure, removeProcedure, validProcedures, validPlans, flushProcedureSaves, flushPlanSaves, changeCourseDate, submit, feedback, confirmGeneration}
+    return {plans, planId, planName, procedureDrafts, selectedPatientNumber, setSelectedPatientNumber, saveError: saveError || procedureSaveError, procedureSaveError, procedureSaving, catalogConflict, retryProcedureSave, planIssue, planIssues, planConflict, isGenerating, addPatient, removePatient, changeSeverity, changeTreatmentRange, changeProcedureCount, changeProcedurePrerequisite, toggleProcedure, updateProcedure, addProcedure, removeProcedure, validProcedures, validPlans, flushProcedureSaves, flushPlanSaves, submit, feedback, confirmGeneration, selectedManualAppointmentIds, manualSelectionDirty, changeManualSelection, refreshManualPreview}
 }

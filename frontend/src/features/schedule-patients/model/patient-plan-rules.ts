@@ -1,5 +1,5 @@
 import type {Procedure} from "@/entities/procedure"
-import {addCalendarDays, inclusiveDayCount, parseDateKey} from "@/shared/lib/date-range"
+import {inclusiveDayCount, parseDateKey} from "@/shared/lib/date-range"
 import type {PatientPlan} from "./types"
 import {frequencyAdvice, minimumDaysForSessions} from "./course-frequency"
 
@@ -101,7 +101,7 @@ export const applyCatalogPrerequisites = (plan: PatientPlan, procedures: Procedu
   return balanceRelaxingSessions({...plan, procedureIds, procedureCounts, procedurePrerequisites: effective})
 }
 
-export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure[], courseKey: string): string[] => {
+export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure[]): string[] => {
   const issues: string[] = []
   for (const plan of plans) {
     const label = `Пациент ${plan.patientNumber}`
@@ -109,9 +109,6 @@ export const getPatientPlanIssues = (plans: PatientPlan[], procedures: Procedure
     if (!parseDateKey(plan.arrivalDate) || !parseDateKey(plan.departureDate) || days < 1 || days > 365 || days !== plan.stayDays) {
       issues.push(`${label}: выберите корректные даты поступления и выезда (от 1 до 365 дней).`)
       continue
-    }
-    if (plan.arrivalDate < courseKey || plan.departureDate >= addCalendarDays(courseKey, 365)) {
-      issues.push(`${label}: лечение должно проходить в течение 365 дней от даты плана ${courseKey}. Измените дату плана или даты пациента.`)
     }
     for (const id of plan.procedureIds) {
       const count = plan.procedureCounts[id]

@@ -7,10 +7,9 @@ import {Calendar03StrokeRoundedIcon} from "@/shared/lib/icons"
 import {Button} from "@/shared/ui/shadcn/button"
 import {Calendar} from "@/shared/ui/shadcn/calendar"
 import {Popover, PopoverContent, PopoverPositioner, PopoverPortal, PopoverTrigger} from "@/shared/ui/shadcn/popover"
-import {addCalendarDays, formatDateKey, formatDateLabel, inclusiveDayCount, parseDateKey} from "@/shared/lib/date-range"
+import {formatDateKey, formatDateLabel, inclusiveDayCount, parseDateKey} from "@/shared/lib/date-range"
 
 type PatientTreatmentRangeProps = {
-  courseKey: string
   arrivalDate: string
   departureDate: string
   onChange: (arrivalDate: string, departureDate: string) => void
@@ -22,10 +21,8 @@ const toPickerRange = (arrivalDate: string, departureDate: string): DateRange | 
   return from && to ? {from, to} : undefined
 }
 
-export function PatientTreatmentRange({courseKey, arrivalDate, departureDate, onChange}: PatientTreatmentRangeProps) {
+export function PatientTreatmentRange({arrivalDate, departureDate, onChange}: PatientTreatmentRangeProps) {
   const currentRange = useMemo(() => toPickerRange(arrivalDate, departureDate), [arrivalDate, departureDate])
-  const firstAllowedDate = parseDateKey(courseKey)
-  const lastAllowedDate = parseDateKey(addCalendarDays(courseKey, 364))
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<DateRange | undefined>()
   const draftDays = draft?.from && draft.to ? inclusiveDayCount(formatDateKey(draft.from), formatDateKey(draft.to)) : 0
@@ -41,20 +38,24 @@ export function PatientTreatmentRange({courseKey, arrivalDate, departureDate, on
     const from = formatDateKey(range.from)
     const to = formatDateKey(range.to)
     if (!from || !to || to < from || inclusiveDayCount(from, to) > 365) return
-    if (from < courseKey || to > addCalendarDays(courseKey, 364)) return
     onChange(from, to)
     setOpen(false)
   }
 
   return (
-    <div>
-      <div className="mb-2">
-        <h3 className="text-sm font-semibold text-slate-900">Даты поступления и выезда</h3>
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+          <Calendar03StrokeRoundedIcon className="size-4"/>
+        </span>
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-slate-900">Период лечения</h3>
+          <p className="mt-0.5 text-xs leading-5 text-slate-500">{formatDateLabel(arrivalDate)} — {formatDateLabel(departureDate)}</p>
+        </div>
       </div>
       <Popover onOpenChange={openPicker} open={open} >
-        <PopoverTrigger render={<Button aria-label="Выбрать даты поступления и выезда" className="h-9 w-full justify-start gap-2 rounded-lg bg-background px-3 text-left font-normal text-slate-700 sm:w-auto mb-2" type="button" variant="outline"/>}>
-          <Calendar03StrokeRoundedIcon className="size-4 text-slate-500"/>
-          <span>Поступление: {formatDateLabel(arrivalDate)} · выезд: {formatDateLabel(departureDate)}</span>
+        <PopoverTrigger render={<Button aria-label="Изменить даты поступления и выезда" className="h-8 shrink-0 rounded-lg border-slate-200 bg-white px-3 text-xs font-medium" type="button" variant="outline"/>}>
+          Изменить даты
         </PopoverTrigger>
         <PopoverPortal>
           <PopoverPositioner align="start">
@@ -67,7 +68,6 @@ export function PatientTreatmentRange({courseKey, arrivalDate, departureDate, on
                 numberOfMonths={1}
                 locale={ru}
                 showOutsideDays
-                disabled={firstAllowedDate && lastAllowedDate ? [{before: firstAllowedDate}, {after: lastAllowedDate}] : undefined}
                 className="[--rdp-accent-color:#2563eb] [--rdp-accent-background-color:#dbeafe]"
               />
               <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">

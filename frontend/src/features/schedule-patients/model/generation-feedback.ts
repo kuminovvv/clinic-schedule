@@ -8,7 +8,10 @@ export type GenerationFeedback = {
   warnings: string[]
 }
 
-export type VersionedFeedback = {version: number; report: GenerationFeedback}
+export type VersionedFeedback = {version: number; identityKey: string; report: GenerationFeedback}
+
+export const isGenerationFeedbackStale = (notice: VersionedFeedback | null, version: number, identityKey: string): boolean =>
+  notice !== null && (notice.version !== version || notice.identityKey !== identityKey)
 
 export const warningDetailsHint = 'Подробности — в «Проверить предупреждения».'
 
@@ -23,14 +26,27 @@ export const shortPlanIssue = (issue: string): string => {
 export const countScheduleIssues = (report: GenerationFeedback | undefined, warnings: string[]): number => {
   const missing = report?.result?.unscheduledCount ?? 0
   const remainder = missing > 0 ? Math.max(1, report?.result?.unscheduledDetails?.length ?? 0) : 0
-  const general = report?.kind === "error" || (report && !remainder && !warnings.length) ? 1 : 0
+  const general = (report?.kind === "error" || report?.kind === "validation" || report?.result?.selectionRequired) && !remainder && !warnings.length ? 1 : 0
   return warnings.length + remainder + general
+}
+
+export const confirmationFeedback = (result: ScheduleReport): GenerationFeedback => {
+  const firstSchedule = result.preservedCount === 0 && result.removedCount === 0
+  return {
+    kind: "confirmation",
+    title: result.selectionRequired ? "Конфликт ручных назначений" : firstSchedule ? "Предпросмотр нового расписания" : "Предпросмотр расписания",
+    description: result.selectionRequired
+      ? "Измените выбор сохраняемых ручных назначений и повторите расчёт."
+      : firstSchedule ? "Проверьте рассчитанные сеансы перед сохранением." : "Проверьте, какие записи будут добавлены, сохранены и заменены.",
+    result,
+    warnings: result.warnings ?? [],
+  }
 }
 
 export const incompleteFeedback = (result: ScheduleReport): GenerationFeedback => ({
   kind: "incomplete",
-  title: result.searchStatus === "infeasible" ? "Полный график невозможен" : "Не найден полный график",
-  description: result.searchStatus === "infeasible"
+  title: result.selectionRequired ? "Конфликт ручных назначений" : result.searchStatus === "infeasible" ? "Полный график невозможен" : "Не найден полный график",
+  description: result.selectionRequired ? "Измените выбор сохраняемых ручных назначений и повторите расчёт." : result.searchStatus === "infeasible"
     ? "Полный график невозможен при текущих ограничениях."
     : "Поиск завершился без полного решения. Невозможность не доказана.",
   result,

@@ -1,7 +1,7 @@
 "use client"
 
-import {useEffect, useState} from "react"
-import {getClientData, sendBackendRequest} from "@/shared/api/backend-client"
+import {useCallback, useEffect, useState} from "react"
+import {BackendRequestError, requestBackend, sendBackendRequest} from "@/shared/api/backend-client"
 import {notify} from "@/shared/lib/notifications"
 import {Button} from "@/shared/ui/shadcn/button"
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "@/shared/ui/shadcn/dialog"
@@ -10,13 +10,14 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/s
 import {DatePicker} from "@/shared/ui/shadcn/date-picker"
 
 type AbsenceReason = "illness" | "other"
-type Absence = {date: string; patientNumber: number; from: string; to: string; reason: string}
+type Absence = {planId: string; courseId: string; date: string; patientNumber: number; from: string; to: string; reason: string}
 type AbsenceResult = {
   affectedCount: number
   rescheduledCount: number
   optionalCancelledCount?: number
   unscheduledCount: number
   unavailableCount: number
+  snapshotToken: string
   warnings?: string[]
   appointments?: unknown[]
 }
@@ -25,14 +26,15 @@ const asUtc = (day: string) => new Date(`${day}T00:00:00Z`)
 const displayDay = (day: string) => asUtc(day).toLocaleDateString("ru-RU", {day: "numeric", month: "short", timeZone: "UTC"})
 
 type PatientAbsenceControlProps = {
-  courseKey: string
+  planId: string
+  courseId: string
   patientNumber: number
   arrivalDate: string
   departureDate: string
 }
 
 export const PatientAbsenceControl = (props: PatientAbsenceControlProps) => {
-  const {courseKey, patientNumber, arrivalDate, departureDate} = props
+  const {planId, courseId, patientNumber, arrivalDate, departureDate} = props
   const [open, setOpen] = useState(false)
   const [from, setFrom] = useState(arrivalDate)
   const [to, setTo] = useState(arrivalDate)
@@ -40,30 +42,28 @@ export const PatientAbsenceControl = (props: PatientAbsenceControlProps) => {
   const [preview, setPreview] = useState<AbsenceResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [absences, setAbsences] = useState<Absence[]>([])
+  const [absencesLoading, setAbsencesLoading] = useState(true)
+  const [absencesLoadError, setAbsencesLoadError] = useState(false)
   const valid = from >= arrivalDate && from <= to && to <= departureDate
 
-  const loadAbsences = async () => {
+  const loadAbsences = useCallback(async () => {
+    setAbsencesLoading(true)
+    setAbsencesLoadError(false)
+    setAbsences([])
     try {
-      const result = await getClientData<Absence[] | {absences: Absence[]}>(`/v1/patient-absences?date=${courseKey}&patientNumber=${patientNumber}`)
+      const result = await requestBackend<Absence[] | {absences: Absence[]}>(`/v1/patient-absences?planId=${encodeURIComponent(planId)}&patientNumber=${patientNumber}`, "GET", undefined, {notifyOnError: false})
+      if (!result) throw new Error("Empty patient absence response")
       setAbsences(Array.isArray(result) ? result : result.absences ?? [])
     } catch {
-      // Error interceptor supplies a notice. The absence action remains available.
+      setAbsencesLoadError(true)
+    } finally {
+      setAbsencesLoading(false)
     }
-  }
+  }, [planId, patientNumber])
 
   useEffect(() => {
-    let active = true
-    const load = async () => {
-      try {
-        const result = await getClientData<Absence[] | {absences: Absence[]}>(`/v1/patient-absences?date=${courseKey}&patientNumber=${patientNumber}`)
-        if (active) setAbsences(Array.isArray(result) ? result : result.absences ?? [])
-      } catch {
-        // The interceptor explains API errors; no automatic retries.
-      }
-    }
-    void load()
-    return () => {active = false}
-  }, [courseKey, patientNumber])
+    void Promise.resolve().then(loadAbsences)
+  }, [loadAbsences, courseId])
 
   const reset = () => {
     setPreview(null)
@@ -81,7 +81,8 @@ export const PatientAbsenceControl = (props: PatientAbsenceControlProps) => {
     setBusy(true)
     try {
       const result = await sendBackendRequest<AbsenceResult>("/v1/patient-absences", "POST", {
-        date: courseKey, patientNumber, from, to, reason, preview: preview === null,
+        planId, courseId, patientNumber, from, to, reason, preview: preview === null,
+        snapshotToken: preview?.snapshotToken,
       })
       if (!result) throw new Error("Не удалось получить результат перепланирования")
       if (preview === null) {
@@ -94,7 +95,10 @@ export const PatientAbsenceControl = (props: PatientAbsenceControlProps) => {
         reset()
         await loadAbsences()
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof BackendRequestError && error.status === 409 && preview !== null) {
+        setPreview(null)
+      }
       // Failed operation leaves the editor intact and makes no optimistic changes.
     } finally {
       setBusy(false)
@@ -103,13 +107,18 @@ export const PatientAbsenceControl = (props: PatientAbsenceControlProps) => {
 
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/55 px-3.5 py-3 text-sm">
         <div>
-          <p className="font-medium text-slate-800">Отсутствие пациента</p>
-          <p className="text-xs text-slate-500">Болезнь или другая причина. Переносим только затронутые сеансы.</p>
+          <p className="font-semibold text-slate-800">Отсутствия пациента</p>
+          <p className="mt-0.5 text-xs leading-5 text-slate-500">Укажите дни, когда пациент не сможет посещать процедуры. Перенос затронет только его сеансы.</p>
+          {absencesLoading && <p className="mt-1 text-xs text-slate-500" role="status">Загружаем список отсутствий…</p>}
+          {absencesLoadError && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-rose-700" role="alert">
+            <span>Не удалось загрузить существующие отсутствия. Проверьте подключение.</span>
+            <Button size="sm" type="button" variant="outline" onClick={() => void loadAbsences()}>Повторить</Button>
+          </div>}
           {absences.length > 0 && <p className="mt-1 text-xs text-slate-600">Уже отмечено: {absences.map((item) => `${displayDay(item.from)}–${displayDay(item.to)}`).join(", ")}</p>}
         </div>
-        <Button size="sm" type="button" variant="outline" onClick={() => {reset(); setOpen(true)}}>Указать даты</Button>
+        <Button className="h-8 shrink-0 rounded-lg border-slate-200 bg-white px-3 text-xs font-medium" size="sm" type="button" variant="outline" disabled={absencesLoading || absencesLoadError} onClick={() => {reset(); setOpen(true)}}>Указать даты</Button>
       </div>
       <Dialog open={open} onOpenChange={(next) => {if (!busy) {setOpen(next); if (!next) reset()}}}>
         <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
