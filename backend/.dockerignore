@@ -8,4 +8,16 @@ cmd/api/**
 !migrations/
 migrations/**
 !migrations/*.sql
+!optimizer/
+optimizer/**
+!optimizer/requirements.txt
+!optimizer/cpsat_compact.py
+!optimizer/cpsat_course.py
+!optimizer/cpsat_date_time.py
+!optimizer/cpsat_patient_bound.py
+!optimizer/cpsat_room_bound.py
+!optimizer/cpsat_window_repair.py
+!optimizer/cpsat_preview_repair.py
+!optimizer/cpsat_fairness.py
+!optimizer/cpsat_validation.py
 **/*_test.go
