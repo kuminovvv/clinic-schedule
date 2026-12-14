@@ -36,6 +36,7 @@ type appointment struct {
 	SourceCourseID     string `json:"sourceCourseId,omitempty"`
 	Room               string `json:"room,omitempty"`
 	Optional           bool   `json:"optional,omitempty"`
+	IsAdditional       bool   `json:"isAdditional,omitempty"`
 }
 
 type procedure struct {
@@ -367,17 +368,42 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) listAppointments(w http.ResponseWriter, r *http.Request) {
-	from, err := time.Parse("2006-01-02", r.URL.Query().Get("from"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "from must be YYYY-MM-DD")
-		return
+	courseID := strings.TrimSpace(r.URL.Query().Get("courseId"))
+	planID := strings.TrimSpace(r.URL.Query().Get("planId"))
+	var rows pgx.Rows
+	var err error
+	if courseID != "" || planID != "" {
+		if courseID == "" || planID == "" {
+			writeError(w, http.StatusBadRequest, "courseId and planId must be provided together")
+			return
+		}
+		// Availability validation needs the complete course history: a session
+		// from a prior week can still block a candidate under the rolling weekly
+		// limit or the procedure's minimum interval.
+		rows, err = s.db.Query(r.Context(), `SELECT id,title,to_char(start_at,'YYYY-MM-DD"T"HH24:MI'),
+			to_char(end_at,'YYYY-MM-DD"T"HH24:MI'),description,color,status,generated_by_planner,
+			manually_modified,patient_number,COALESCE(source_procedure_id,''),
+			COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),COALESCE(source_plan_id::text,''),
+			COALESCE(source_course_id::text,''),room,is_optional,is_additional
+			FROM appointments WHERE source_course_id::text=$1 AND source_plan_id::text=$2 ORDER BY start_at,id`, courseID, planID)
+	} else {
+		from, err := time.Parse("2006-01-02", r.URL.Query().Get("from"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "from must be YYYY-MM-DD")
+			return
+		}
+		to, err := time.Parse("2006-01-02", r.URL.Query().Get("to"))
+		if err != nil || !to.After(from) || to.Sub(from) > 32*24*time.Hour {
+			writeError(w, http.StatusBadRequest, "to must be after from, within 32 days")
+			return
+		}
+		rows, err = s.db.Query(r.Context(), `SELECT id,title,to_char(start_at,'YYYY-MM-DD"T"HH24:MI'),
+			to_char(end_at,'YYYY-MM-DD"T"HH24:MI'),description,color,status,generated_by_planner,
+			manually_modified,patient_number,COALESCE(source_procedure_id,''),
+			COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),COALESCE(source_plan_id::text,''),
+			COALESCE(source_course_id::text,''),room,is_optional,is_additional
+			FROM appointments WHERE start_at >= $1 AND start_at < $2 ORDER BY start_at,id`, from, to)
 	}
-	to, err := time.Parse("2006-01-02", r.URL.Query().Get("to"))
-	if err != nil || !to.After(from) || to.Sub(from) > 32*24*time.Hour {
-		writeError(w, http.StatusBadRequest, "to must be after from, within 32 days")
-		return
-	}
-	rows, err := s.db.Query(r.Context(), `SELECT id, title, to_char(start_at, 'YYYY-MM-DD"T"HH24:MI'), to_char(end_at, 'YYYY-MM-DD"T"HH24:MI'), description, color, status, generated_by_planner, manually_modified, patient_number,COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),COALESCE(source_plan_id::text,''),COALESCE(source_course_id::text,''),room,is_optional FROM appointments WHERE start_at >= $1 AND start_at < $2 ORDER BY start_at`, from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load appointments")
 		return
@@ -386,7 +412,7 @@ func (s *server) listAppointments(w http.ResponseWriter, r *http.Request) {
 	items := make([]appointment, 0)
 	for rows.Next() {
 		var item appointment
-		if err := rows.Scan(&item.ID, &item.Title, &item.StartAt, &item.EndAt, &item.Description, &item.Color, &item.Status, &item.GeneratedByPlanner, &item.ManuallyModified, &item.PatientNumber, &item.ProcedureID, &item.SourcePlanDate, &item.SourcePlanID, &item.SourceCourseID, &item.Room, &item.Optional); err != nil {
+		if err := rows.Scan(&item.ID, &item.Title, &item.StartAt, &item.EndAt, &item.Description, &item.Color, &item.Status, &item.GeneratedByPlanner, &item.ManuallyModified, &item.PatientNumber, &item.ProcedureID, &item.SourcePlanDate, &item.SourcePlanID, &item.SourceCourseID, &item.Room, &item.Optional, &item.IsAdditional); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not decode appointments")
 			return
 		}
@@ -445,10 +471,11 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 	var previousPatient *int
 	var wasGenerated bool
 	var previousRoom string
+	var wasAdditional bool
 	item.Optional = false // Only the server's course planner assigns this flag.
 	err = tx.QueryRow(r.Context(), `SELECT COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),
-		COALESCE(source_plan_id::text,''),COALESCE(source_course_id::text,''),patient_number,generated_by_planner,is_optional,room
-		FROM appointments WHERE id=$1 FOR UPDATE`, item.ID).Scan(&procedureID, &sourcePlanDate, &sourcePlanID, &sourceCourseID, &previousPatient, &wasGenerated, &item.Optional, &previousRoom)
+			COALESCE(source_plan_id::text,''),COALESCE(source_course_id::text,''),patient_number,generated_by_planner,is_optional,room,is_additional
+			FROM appointments WHERE id=$1 FOR UPDATE`, item.ID).Scan(&procedureID, &sourcePlanDate, &sourcePlanID, &sourceCourseID, &previousPatient, &wasGenerated, &item.Optional, &previousRoom, &wasAdditional)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, 500, "could not load appointment procedure")
 		return
@@ -457,6 +484,7 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 	item.SourcePlanDate = sourcePlanDate
 	item.SourcePlanID = sourcePlanID
 	item.SourceCourseID = sourceCourseID
+	item.IsAdditional = wasAdditional // This flag is assigned only by POST /course-sessions.
 	if sourcePlanDate != "" || sourcePlanID != "" || sourceCourseID != "" {
 		if previousPatient == nil || item.PatientNumber == nil || *previousPatient != *item.PatientNumber {
 			writeError(w, http.StatusConflict, "cannot reassign an appointment belonging to a treatment course")
@@ -521,8 +549,13 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
-			if item.StartAt[:10] < arrivalDate || item.StartAt[:10] > departureDate {
+			outsideTreatmentPeriod := item.StartAt[:10] < arrivalDate || item.StartAt[:10] > departureDate
+			if outsideTreatmentPeriod && !item.IsAdditional {
 				writeError(w, http.StatusUnprocessableEntity, "appointment is outside patient treatment period")
+				return
+			}
+			if item.IsAdditional && !outsideTreatmentPeriod {
+				writeError(w, http.StatusUnprocessableEntity, "additional course session must remain outside patient treatment period")
 				return
 			}
 		}
@@ -600,19 +633,21 @@ func (s *server) saveAppointment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, err = tx.Exec(r.Context(), `INSERT INTO appointments
-		(id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_plan_id,source_course_id,room)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,'')::date,NULLIF($12,'')::uuid,NULLIF($13,'')::uuid,$14)
+	err = tx.QueryRow(r.Context(), `INSERT INTO appointments
+			(id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_plan_id,source_course_id,room,is_additional)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,'')::date,NULLIF($12,'')::uuid,NULLIF($13,'')::uuid,$14,$15)
 		ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title,start_at=EXCLUDED.start_at,end_at=EXCLUDED.end_at,
 			description=EXCLUDED.description,color=EXCLUDED.color,room=EXCLUDED.room,status=EXCLUDED.status,
+				is_additional=appointments.is_additional,
 			generated_by_planner=EXCLUDED.generated_by_planner,
 			manually_modified=appointments.manually_modified OR EXCLUDED.manually_modified OR
 				(appointments.generated_by_planner AND (appointments.title<>EXCLUDED.title OR appointments.start_at<>EXCLUDED.start_at OR appointments.end_at<>EXCLUDED.end_at OR appointments.description<>EXCLUDED.description OR appointments.color<>EXCLUDED.color OR appointments.room<>EXCLUDED.room OR appointments.status<>EXCLUDED.status)),
 			patient_number=EXCLUDED.patient_number,source_plan_date=EXCLUDED.source_plan_date,
-			source_plan_id=EXCLUDED.source_plan_id,source_course_id=EXCLUDED.source_course_id,updated_at=now()`,
+				source_plan_id=EXCLUDED.source_plan_id,source_course_id=EXCLUDED.source_course_id,updated_at=now()
+			RETURNING manually_modified`,
 		item.ID, item.Title, item.StartAt, item.EndAt, item.Description, item.Color, item.Status,
 		item.GeneratedByPlanner, item.ManuallyModified, item.PatientNumber, item.SourcePlanDate,
-		item.SourcePlanID, item.SourceCourseID, strings.TrimSpace(item.Room))
+		item.SourcePlanID, item.SourceCourseID, strings.TrimSpace(item.Room), item.IsAdditional).Scan(&item.ManuallyModified)
 	if err != nil {
 		writeError(w, http.StatusConflict, "could not save appointment")
 		return
@@ -1328,13 +1363,23 @@ func (s *server) saveDayPlan(w http.ResponseWriter, r *http.Request) {
 		}
 		var incompatible bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM appointments a
-			WHERE a.status='scheduled' AND a.source_course_id=$1
+				WHERE a.status='scheduled' AND a.source_course_id=$1 AND NOT a.is_additional
 			AND (a.start_at < $2 OR a.start_at >= $3) AND (NOT a.generated_by_planner OR a.manually_modified))`, patient.CourseID, arrivalStart, departureEnd).Scan(&incompatible); err != nil {
 			writeError(w, 500, "could not validate protected appointments")
 			return
 		}
 		if incompatible {
 			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("patient %d treatment range must include all protected appointments", patient.PatientNumber))
+			return
+		}
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM appointments a
+				WHERE a.source_course_id=$1 AND a.status='scheduled' AND a.is_additional
+				AND NOT (a.source_procedure_id = ANY($2::text[])))`, patient.CourseID, patient.ProcedureIDs).Scan(&incompatible); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not validate additional course sessions")
+			return
+		}
+		if incompatible {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("patient %d has additional sessions for procedures removed from the course; keep those procedures or cancel the additional sessions first", patient.PatientNumber))
 			return
 		}
 	}
@@ -1868,8 +1913,8 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 			return
 		}
 	}
-	occupiedQuery := "SELECT id,start_at,end_at,patient_number,COALESCE(source_procedure_id,''),COALESCE(source_plan_id::text, to_char(source_plan_date,'YYYY-MM-DD'),''),room FROM appointments WHERE status <> 'cancelled' AND start_at >= $1 AND start_at < $2"
-	occupiedArgs := []any{windowStart.AddDate(0, 0, -365), windowEndExclusive}
+	occupiedQuery := "SELECT id,start_at,end_at,patient_number,COALESCE(source_procedure_id,''),COALESCE(source_plan_id::text, to_char(source_plan_date,'YYYY-MM-DD'),''),room FROM appointments WHERE status <> 'cancelled' AND ((start_at >= $1 AND start_at < $2) OR source_plan_id=NULLIF($3,'')::uuid)"
+	occupiedArgs := []any{windowStart.AddDate(0, 0, -365), windowEndExclusive, input.PlanID}
 	occupiedRows, err := tx.Query(ctx, occupiedQuery, occupiedArgs...)
 	if err != nil {
 		writeError(w, 500, "could not load existing appointments")
@@ -2073,6 +2118,7 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 		startAt        time.Time
 		endAt          time.Time
 		optional       bool
+		isAdditional   bool
 		room           string
 	}
 	protected := []protectedAppointment{}
@@ -2099,11 +2145,15 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 			id: existing.ID, patient: existing.PatientNumber, title: existing.Title,
 			procedureID: procedureID, sourcePlanID: existing.SourcePlanID,
 			sourceCourseID: existing.SourceCourseID, startAt: startAt, endAt: endAt,
-			optional: existing.Optional, room: existing.Room,
+			optional: existing.Optional, isAdditional: existing.IsAdditional, room: existing.Room,
 		})
 	}
 	protectedAppointments := []appointment{}
 	for _, kept := range protected {
+		if kept.isAdditional && (kept.patient == nil || kept.procedureID == nil) {
+			writeError(w, http.StatusConflict, "an additional course session has no patient or procedure link")
+			return
+		}
 		if kept.patient == nil || kept.procedureID == nil {
 			continue // Legacy unlinked records are associated below if possible.
 		}
@@ -2120,7 +2170,7 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 			writeError(w, http.StatusConflict, "protected session conflicts with current course assignments")
 			return
 		}
-		protectedAppointments = append(protectedAppointments, appointment{ID: kept.id, PatientNumber: kept.patient, ProcedureID: proc.ID, SourcePlanDate: input.Date, SourcePlanID: input.PlanID, SourceCourseID: p.CourseID, Room: kept.room, StartAt: kept.startAt.Format("2006-01-02T15:04"), EndAt: kept.endAt.Format("2006-01-02T15:04"), Optional: kept.optional})
+		protectedAppointments = append(protectedAppointments, appointment{ID: kept.id, PatientNumber: kept.patient, ProcedureID: proc.ID, SourcePlanDate: input.Date, SourcePlanID: input.PlanID, SourceCourseID: p.CourseID, Room: kept.room, StartAt: kept.startAt.Format("2006-01-02T15:04"), EndAt: kept.endAt.Format("2006-01-02T15:04"), Optional: kept.optional, IsAdditional: kept.isAdditional})
 	}
 	if err := validateProtectedCourseAppointments(windowStart, fullPlans, procedureMap, settingsValue, occupied, absences, protectedAppointments); err != nil {
 		if input.Preview && operation == "replace" && len(selectedAppointmentIDs) > 0 {
@@ -2157,13 +2207,24 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 	}
 	for protectedIndex := range protected {
 		kept := protected[protectedIndex]
+		if kept.isAdditional && (kept.patient == nil || kept.procedureID == nil) {
+			writeError(w, http.StatusConflict, "an additional course session has no patient or procedure link")
+			return
+		}
 		if kept.patient == nil {
 			continue
+		}
+		if _, exists := fullByPatient[*kept.patient]; kept.isAdditional && !exists {
+			writeError(w, http.StatusConflict, "an additional session belongs to a patient outside the selected plan")
+			return
 		}
 		if patient, exists := fullByPatient[*kept.patient]; exists &&
 			((kept.sourcePlanID != "" && kept.sourcePlanID != input.PlanID) || (kept.sourceCourseID != "" && kept.sourceCourseID != patient.CourseID)) {
 			writeError(w, http.StatusConflict, "existing appointment has a course UUID that does not match the selected plan and patient")
 			return
+		}
+		if kept.isAdditional {
+			continue // Additional sessions remain protected but do not satisfy planned course demand.
 		}
 		if kept.optional {
 			if kept.procedureID != nil {
@@ -2325,7 +2386,12 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 	protectedRequired := []appointment{}
 	for _, a := range protectedAppointments {
 		if a.Optional {
-			protectedExtras = append(protectedExtras, a)
+			// Ordinary optional bookings are considered only after mandatory
+			// placement. An additional session is immutable occupancy even when
+			// its catalog procedure is optional, so it must remain in occupied.
+			if !a.IsAdditional {
+				protectedExtras = append(protectedExtras, a)
+			}
 		} else {
 			protectedRequired = append(protectedRequired, a)
 		}

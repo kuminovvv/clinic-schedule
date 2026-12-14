@@ -22,6 +22,7 @@ type addCourseSessionRequest struct {
 	Description   string `json:"description"`
 	Color         string `json:"color"`
 	Room          string `json:"room"`
+	IsAdditional  bool   `json:"isAdditional,omitempty"`
 }
 
 func (s *server) addCourseSession(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +58,7 @@ func (s *server) addCourseSession(w http.ResponseWriter, r *http.Request) {
 		Description: strings.TrimSpace(input.Description), Color: input.Color, Status: "scheduled",
 		GeneratedByPlanner: true, ManuallyModified: true, PatientNumber: &input.PatientNumber,
 		ProcedureID: strings.TrimSpace(input.ProcedureID), Room: strings.TrimSpace(input.Room),
+		IsAdditional: input.IsAdditional,
 	}
 	if !validAppointment(item) {
 		writeError(w, http.StatusBadRequest, "invalid course session details")
@@ -148,8 +150,13 @@ func (s *server) addCourseSession(w http.ResponseWriter, r *http.Request) {
 	}
 	input.CourseID = patient.CourseID
 	item.SourceCourseID = patient.CourseID
-	if input.StartAt[:10] < patient.ArrivalDate || input.StartAt[:10] > patient.DepartureDate {
+	outsideTreatmentPeriod := input.StartAt[:10] < patient.ArrivalDate || input.StartAt[:10] > patient.DepartureDate
+	if outsideTreatmentPeriod && !input.IsAdditional {
 		writeError(w, http.StatusUnprocessableEntity, "procedure session is outside the patient's treatment period")
+		return
+	}
+	if input.IsAdditional && !outsideTreatmentPeriod {
+		writeError(w, http.StatusBadRequest, "additional course sessions must be outside the patient's treatment period")
 		return
 	}
 	var absent bool
@@ -243,22 +250,30 @@ func (s *server) addCourseSession(w http.ResponseWriter, r *http.Request) {
 	if patient.ProcedurePrerequisiteAlternatives == nil {
 		patient.ProcedurePrerequisiteAlternatives = map[string][]string{}
 	}
-	changedCourseItems := map[string]bool{selected.ID: true}
-	if procedureIndex < 0 {
-		patient.ProcedureIDs = append(patient.ProcedureIDs, selected.ID)
-		procedureIndex = len(patient.ProcedureIDs) - 1
-		patient.ProcedureCounts[selected.ID] = 0
-	}
-	patient.ProcedureCounts[selected.ID]++
-	if patient.ProcedureCounts[selected.ID] > patient.StayDays || patient.ProcedureCounts[selected.ID] > 365 {
-		writeError(w, http.StatusUnprocessableEntity, "the number of sessions cannot exceed the patient's treatment days")
-		return
+	changedCourseItems := map[string]bool{}
+	if input.IsAdditional {
+		if procedureIndex < 0 {
+			writeError(w, http.StatusUnprocessableEntity, "an additional session outside the treatment period must use a procedure already included in the course")
+			return
+		}
+	} else {
+		changedCourseItems[selected.ID] = true
+		if procedureIndex < 0 {
+			patient.ProcedureIDs = append(patient.ProcedureIDs, selected.ID)
+			procedureIndex = len(patient.ProcedureIDs) - 1
+			patient.ProcedureCounts[selected.ID] = 0
+		}
+		patient.ProcedureCounts[selected.ID]++
+		if patient.ProcedureCounts[selected.ID] > patient.StayDays || patient.ProcedureCounts[selected.ID] > 365 {
+			writeError(w, http.StatusUnprocessableEntity, "the number of sessions cannot exceed the patient's treatment days")
+			return
+		}
 	}
 
 	// A newly assigned high-severity procedure inherits its catalog prerequisite.
 	// The prerequisite course item is added together with the target; the actual
 	// earlier session must already exist or the whole transaction is rejected.
-	if patient.Severity == "high" && !selected.IsRelaxing && !selected.IsOptional {
+	if !input.IsAdditional && patient.Severity == "high" && !selected.IsRelaxing && !selected.IsOptional {
 		_, hasOverride := patient.ProcedurePrerequisiteOverrides[selected.ID]
 		_, hasAlternatives := patient.ProcedurePrerequisiteAlternatives[selected.ID]
 		if !hasOverride && !hasAlternatives && selected.DefaultPrerequisiteID != "" {
@@ -280,34 +295,36 @@ func (s *server) addCourseSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keep one distinct preparation session assigned for each target session,
 	// including when an existing patient-specific prerequisite is extended.
-	requiredPreparation := map[string]int{}
-	for targetID, prerequisiteID := range patient.ProcedurePrerequisites {
-		if prerequisiteID != "" {
-			requiredPreparation[prerequisiteID] += patient.ProcedureCounts[targetID]
+	if !input.IsAdditional {
+		requiredPreparation := map[string]int{}
+		for targetID, prerequisiteID := range patient.ProcedurePrerequisites {
+			if prerequisiteID != "" {
+				requiredPreparation[prerequisiteID] += patient.ProcedureCounts[targetID]
+			}
 		}
-	}
-	for prerequisiteID, required := range requiredPreparation {
-		if patient.ProcedureCounts[prerequisiteID] >= required {
-			continue
+		for prerequisiteID, required := range requiredPreparation {
+			if patient.ProcedureCounts[prerequisiteID] >= required {
+				continue
+			}
+			var relaxing, optional bool
+			if err := tx.QueryRow(ctx, "SELECT is_relaxing,is_optional FROM procedures WHERE id=$1 FOR SHARE", prerequisiteID).Scan(&relaxing, &optional); err != nil || !relaxing || optional {
+				writeError(w, http.StatusConflict, "a required preparation procedure is unavailable")
+				return
+			}
+			if patient.ProcedureCounts[prerequisiteID] == 0 {
+				patient.ProcedureIDs = append(patient.ProcedureIDs, prerequisiteID)
+			}
+			patient.ProcedureCounts[prerequisiteID] = required
+			changedCourseItems[prerequisiteID] = true
+			if required > patient.StayDays || required > 365 {
+				writeError(w, http.StatusUnprocessableEntity, "not enough treatment days for the required preparation sessions")
+				return
+			}
 		}
-		var relaxing, optional bool
-		if err := tx.QueryRow(ctx, "SELECT is_relaxing,is_optional FROM procedures WHERE id=$1 FOR SHARE", prerequisiteID).Scan(&relaxing, &optional); err != nil || !relaxing || optional {
-			writeError(w, http.StatusConflict, "a required preparation procedure is unavailable")
+		if _, err := allocatePrerequisiteCounts(*patient); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "not enough prerequisite sessions assigned")
 			return
 		}
-		if patient.ProcedureCounts[prerequisiteID] == 0 {
-			patient.ProcedureIDs = append(patient.ProcedureIDs, prerequisiteID)
-		}
-		patient.ProcedureCounts[prerequisiteID] = required
-		changedCourseItems[prerequisiteID] = true
-		if required > patient.StayDays || required > 365 {
-			writeError(w, http.StatusUnprocessableEntity, "not enough treatment days for the required preparation sessions")
-			return
-		}
-	}
-	if _, err := allocatePrerequisiteCounts(*patient); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "not enough prerequisite sessions assigned")
-		return
 	}
 	totalSessions := 0
 	for _, coursePatient := range plan.Plans {
@@ -358,9 +375,9 @@ func (s *server) addCourseSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO appointments
-		(id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_plan_id,source_course_id,source_procedure_id,room,is_optional)
-		VALUES($1,$2,$3,$4,$5,$6,'scheduled',true,true,$7,$8,$9,$10,$11,$12,$13)`,
-		item.ID, item.Title, item.StartAt, item.EndAt, item.Description, item.Color, input.PatientNumber, planDate, input.PlanID, input.CourseID, selected.ID, item.Room, selected.IsOptional); err != nil {
+		(id,title,start_at,end_at,description,color,status,generated_by_planner,manually_modified,patient_number,source_plan_date,source_plan_id,source_course_id,source_procedure_id,room,is_optional,is_additional)
+		VALUES($1,$2,$3,$4,$5,$6,'scheduled',true,true,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		item.ID, item.Title, item.StartAt, item.EndAt, item.Description, item.Color, input.PatientNumber, planDate, input.PlanID, input.CourseID, selected.ID, item.Room, selected.IsOptional, input.IsAdditional); err != nil {
 		writeError(w, http.StatusConflict, "could not save additional procedure session")
 		return
 	}

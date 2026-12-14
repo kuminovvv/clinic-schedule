@@ -37,7 +37,7 @@ func scheduleSnapshotToken(
 		to_char(start_at,'YYYY-MM-DD"T"HH24:MI'),to_char(end_at,'YYYY-MM-DD"T"HH24:MI'),
 		description,color,status,generated_by_planner,manually_modified,patient_number,
 		COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),
-		COALESCE(source_plan_id::text,''),COALESCE(source_course_id::text,''),room,is_optional,updated_at
+		COALESCE(source_plan_id::text,''),COALESCE(source_course_id::text,''),room,is_optional,is_additional,updated_at
 		FROM appointments WHERE start_at >= $1 AND start_at < $2 ORDER BY id`,
 		windowStart.AddDate(0, 0, -365), windowEnd)
 	if err != nil {
@@ -54,7 +54,7 @@ func scheduleSnapshotToken(
 			&item.Appointment.ManuallyModified, &item.Appointment.PatientNumber,
 			&item.Appointment.ProcedureID, &item.Appointment.SourcePlanDate,
 			&item.Appointment.SourcePlanID, &item.Appointment.SourceCourseID,
-			&item.Appointment.Room, &item.Appointment.Optional, &item.UpdatedAt,
+			&item.Appointment.Room, &item.Appointment.Optional, &item.Appointment.IsAdditional, &item.UpdatedAt,
 		); err != nil {
 			rows.Close()
 			return "", fmt.Errorf("read calendar snapshot: %w", err)
@@ -131,7 +131,7 @@ func loadPlanAppointments(ctx context.Context, tx pgx.Tx, planID string, date ti
 		to_char(start_at,'YYYY-MM-DD"T"HH24:MI'),to_char(end_at,'YYYY-MM-DD"T"HH24:MI'),
 		description,color,status,generated_by_planner,manually_modified,patient_number,
 		COALESCE(source_procedure_id,''),COALESCE(to_char(source_plan_date,'YYYY-MM-DD'),''),
-		COALESCE(source_plan_id::text,''),COALESCE(source_course_id::text,''),room,is_optional
+			COALESCE(source_plan_id::text,''),COALESCE(source_course_id::text,''),room,is_optional,is_additional
 		FROM appointments WHERE `+scope+` ORDER BY start_at,id`, args...)
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func loadPlanAppointments(ctx context.Context, tx pgx.Tx, planID string, date ti
 			&item.Description, &item.Color, &item.Status, &item.GeneratedByPlanner,
 			&item.ManuallyModified, &item.PatientNumber, &item.ProcedureID,
 			&item.SourcePlanDate, &item.SourcePlanID, &item.SourceCourseID,
-			&item.Room, &item.Optional); err != nil {
+			&item.Room, &item.Optional, &item.IsAdditional); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

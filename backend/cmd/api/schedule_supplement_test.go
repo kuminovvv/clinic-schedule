@@ -791,6 +791,10 @@ func TestPutCancellationProtectsGeneratedAppointmentFromReplacement(t *testing.T
 	if response.Code != http.StatusOK {
 		t.Fatalf("cancel appointment via PUT: HTTP %d %s", response.Code, response.Body.String())
 	}
+	var responseAppointment appointment
+	if err := json.Unmarshal(response.Body.Bytes(), &responseAppointment); err != nil || !responseAppointment.ManuallyModified {
+		t.Fatalf("PUT cancellation response must reflect the persisted manual-protection flag: appointment=%+v err=%v", responseAppointment, err)
+	}
 	var manuallyModified bool
 	if err := f.api.db.QueryRow(context.Background(), "SELECT manually_modified FROM appointments WHERE id=$1", cancelled.ID).Scan(&manuallyModified); err != nil || !manuallyModified {
 		t.Fatalf("status change must protect the generated appointment: manuallyModified=%v err=%v", manuallyModified, err)

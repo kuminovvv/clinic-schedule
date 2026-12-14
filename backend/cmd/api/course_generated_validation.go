@@ -149,7 +149,7 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 			// The actual booked resource is a snapshot, not a new booking.
 			room = booked
 		}
-		if offset < plan.StartOffset || offset >= plan.StartOffset+plan.StayDays || absences[n][s.start.Format("2006-01-02")] || !config.allowsAppointment(s.start, s.end) || !gridAligned || s.end.Sub(s.start) != time.Duration(p.DurationMinutes+p.PreparationMinutes)*time.Minute || !sameRoomOrEmpty(a.Room, room) {
+		if (!a.IsAdditional && (offset < plan.StartOffset || offset >= plan.StartOffset+plan.StayDays)) || absences[n][s.start.Format("2006-01-02")] || !config.allowsAppointment(s.start, s.end) || !gridAligned || s.end.Sub(s.start) != time.Duration(p.DurationMinutes+p.PreparationMinutes)*time.Minute || !sameRoomOrEmpty(a.Room, room) {
 			return 0, 0, fmt.Errorf("patient %d, %s at %s: invalid stay, work window, duration, room or time step", n, p.Name, a.StartAt)
 		}
 		for _, other := range slots {
@@ -159,14 +159,16 @@ func validateCourseAppointments(start time.Time, plans []patientPlan, procedures
 			}
 		}
 		slots = append(slots, s)
-		counts[n][a.ProcedureID]++
-		if counts[n][a.ProcedureID] > plan.ProcedureCounts[a.ProcedureID] {
-			return 0, 0, fmt.Errorf("patient %d: excess %s", n, p.Name)
-		}
-		if a.Optional {
-			optional++
-		} else {
-			mandatory++
+		if !a.IsAdditional {
+			counts[n][a.ProcedureID]++
+			if counts[n][a.ProcedureID] > plan.ProcedureCounts[a.ProcedureID] {
+				return 0, 0, fmt.Errorf("patient %d: excess %s", n, p.Name)
+			}
+			if a.Optional {
+				optional++
+			} else {
+				mandatory++
+			}
 		}
 		sessions[n] = append(sessions[n], courseSession{id: a.ID, procedureID: a.ProcedureID, start: s.start, end: s.end, optional: a.Optional})
 	}
