@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import type {ReactNode} from "react"
 import {
   ArrowLeft01StandardIcon as ArrowLeft,
   Calendar04StrokeRoundedIcon as Calendar04Icon,
@@ -21,11 +22,14 @@ import {
   SidebarTrigger,
 } from "@/shared/ui/shadcn/sidebar"
 
-export function SettingsSidebarLayout({ children }: { children: React.ReactNode }) {
+type SettingsSidebarLayoutProps = {children: ReactNode}
+
+export const SettingsSidebarLayout = (props: SettingsSidebarLayoutProps) => {
+  const {children} = props
   const pathname = usePathname()
 
   return (
-    <div className="container settings-layout-container mx-auto min-h-[calc(100svh-4rem)]">
+    <div className="container mx-auto min-h-[calc(100svh-4rem)] [--settings-sidebar-offset:0px] min-[80rem]:[--settings-sidebar-offset:max(calc((100vw-80rem)/2),0px)] min-[96rem]:[--settings-sidebar-offset:max(calc((100vw-96rem)/2),0px)]">
       <SidebarProvider className="min-h-[calc(100svh-4rem)] w-full">
       <Sidebar className="!left-[var(--settings-sidebar-offset)] top-16 bottom-0 h-auto" collapsible="icon" variant="floating">
         <SidebarContent>

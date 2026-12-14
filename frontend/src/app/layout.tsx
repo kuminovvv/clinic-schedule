@@ -37,7 +37,7 @@ export default function RootLayout({children}: LayoutProps<"/">) {
             lang="ru"
             className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
         >
-        <body className="min-h-full flex flex-col pt-16">
+        <body className="min-h-full flex flex-col [--app-sidebar-width:15rem] has-[[data-app-sidebar=collapsed]]:[--app-sidebar-width:4.5rem] lg:pl-(--app-sidebar-width)">
         <AppHeader/>
         {children}
         <Toaster/>

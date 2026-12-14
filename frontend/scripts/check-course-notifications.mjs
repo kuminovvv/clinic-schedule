@@ -8,9 +8,13 @@ import {setTimeout as delay} from "node:timers/promises"
 import {chromium} from "playwright"
 import {courseDate, startCourseFixture} from "./course-notification-fixture.mjs"
 import {verifyCalendarCourseLink} from "./check-calendar-course-link.mjs"
-import {verifyScheduleFeedback} from "./check-schedule-feedback.mjs"
+import {verifyScheduleFeedback, verifyManualAppointmentSelection} from "./check-schedule-feedback.mjs"
 import {verifyFrequencyToast} from "./check-frequency-toast.mjs"
 import {verifyGenerationGuards} from "./check-generation-guards.mjs"
+import {verifyDesktopCalendar, verifyRoomGrid, verifyAvailabilityRecovery, verifyAvailabilitySelectOpensCourseSession, verifyPatientAvailabilityUsesCourseSchedule, verifyOptionalProcedureAvailabilityUsesMandatoryGap, verifyCourseProcedureFrequencyAvailability, verifyAppointmentWrites, verifyStaleCourseIdentityThroughAvailability, verifyLegacyPlanOnlyAvailabilityScope, verifyPdfPaginationAndEmpty, verifyDayPlanIndexErrorNotification} from "./check-desktop-calendar.mjs"
+import {verifyCourseIndex} from "./check-course-index.mjs"
+import {verifyProcedureCatalogExperience} from "./check-procedure-catalog.mjs"
+import {verifyPatientWorkspace} from "./check-patient-workspace.mjs"
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url))
 const docker = (...args) => execFileSync("docker", args, {encoding: "utf8"}).trim()
@@ -46,8 +50,9 @@ const startFrontend = async () => {
 }
 
 const complete = {appointments: [], scheduledCount: 2, unscheduledCount: 0,
-  searchStatus: "complete", optionalRequestedCount: 2, optionalScheduledCount: 1,
-  optionalSkippedCount: 1, warnings: []}
+  searchStatus: "complete", operation: "replace", snapshotToken: "fixture-snapshot",
+  addedCount: 0, preservedCount: 0, removedCount: 0, preservedAppointments: [], removedAppointments: [],
+  optionalRequestedCount: 2, optionalScheduledCount: 1, optionalSkippedCount: 1, warnings: []}
 
 const verify = async (browser, base, mode) => {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}})
@@ -69,16 +74,25 @@ const verify = async (browser, base, mode) => {
   })
   try {
     await page.goto(base + "/schedule/patients?date=" + courseDate)
-    await page.getByRole("button", {name: "Составить курс процедур"}).click()
+    assert.equal(await page.getByRole("button", {name: "Дополнить расписание", exact: true}).count(), 0, "Schedule supplementation must no longer be exposed in the UI")
+    await page.getByRole("button", {name: "Составить расписание", exact: true}).click()
     const success = page.locator('[data-slot="toast"][data-type="success"]')
     if (mode === "success") {
+      const panel = page.locator('[data-slot="sheet-content"]')
+      await panel.getByRole("heading", {name: "Предпросмотр нового расписания"}).waitFor()
+      assert.equal(await page.locator('[data-slot="toast"][data-type="constraint"]').count(), 0)
+      assert.doesNotMatch(await panel.innerText(), /замечаний:|Отметьте ручные назначения|Переместить/)
+      await panel.getByRole("button", {name: "Вернуться к назначениям"}).click()
+      await panel.waitFor({state:"hidden"})
+      await page.getByRole("button", {name: "Открыть предпросмотр"}).click()
+      await page.locator('[data-slot="sheet-content"]').getByRole("button", {name: "Составить расписание"}).click()
       await success.waitFor()
       assert.match(await success.innerText(), /Обязательные сеансы: размещено 2 из 2/)
       assert.match(await success.innerText(), /Дополнительные сеансы: размещено 1, пропущено 1/)
       await page.waitForURL(url => url.pathname === "/")
       assert.deepEqual(requests, ["preview", "save"])
     } else {
-      const notice = page.locator('[data-slot="toast"][data-type="constraint"]').filter({hasText: /Не найден полный график|Полный график невозможен|Проверьте ограничения курса/})
+      const notice = page.locator('[data-slot="toast"][data-type="constraint"]').filter({hasText: /Не найден полный график|Полный график невозможен|Предпросмотр нового расписания/})
       await notice.waitFor()
       assert.match(await notice.innerText(), /Подробности — в «Проверить предупреждения»/)
       const panel = page.locator('[data-slot="sheet-content"]')
@@ -93,14 +107,14 @@ const verify = async (browser, base, mode) => {
       if (mode === "exhausted") {
         assert.match(message, /Не найден полный график/)
         assert.match(message, /Невозможность не доказана/)
-        assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
+        assert.equal(await panel.getByRole("button", {name: "Составить расписание", exact: true}).count(), 0)
       } else if (mode === "infeasible") {
         assert.match(message, /Полный график невозможен/)
         assert.match(message, /Кабинет вмещает только один сеанс/)
       } else {
-        assert.match(message, /Проверьте ограничения курса/)
+        assert.match(message, /Предпросмотр нового расписания/)
         if (mode === "confirmation") {
-          await panel.getByRole("button", {name: "Продолжить", exact: true}).click()
+          await panel.getByRole("button", {name: "Составить расписание", exact: true}).click()
           await success.waitFor()
           await page.waitForURL(url => url.pathname === "/")
           assert.deepEqual(requests, ["preview", "save"])
@@ -108,9 +122,9 @@ const verify = async (browser, base, mode) => {
           await panel.getByRole("button", {name: "Вернуться к назначениям"}).click()
           await panel.waitFor({state: "hidden"})
           await page.getByRole("spinbutton", {name: "Количество сеансов: Массаж"}).fill("3")
-          await page.getByRole("button", {name: "Проверить предупреждения 0", exact: true}).click()
+          await page.getByRole("button", {name: "Предпросмотр устарел", exact: true}).click()
           await panel.getByText("Результат расчёта устарел", {exact: true}).waitFor()
-          assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
+          assert.equal(await panel.getByRole("button", {name: "Составить расписание", exact: true}).count(), 0)
           assert.deepEqual(requests, ["preview"])
         }
       }
@@ -208,8 +222,24 @@ try {
     ...(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {})})
   try {
     await verifyCalendarCourseLink(browser, base)
+    await verifyCourseIndex(browser, base)
+    await verifyPatientWorkspace(browser, base)
+    await verifyProcedureCatalogExperience(browser, base)
+    await verifyDayPlanIndexErrorNotification(browser, base)
+    await verifyDesktopCalendar(browser, base)
+    await verifyPdfPaginationAndEmpty(browser, base)
+    await verifyRoomGrid(browser, base)
+    await verifyAvailabilityRecovery(browser, base)
+    await verifyAvailabilitySelectOpensCourseSession(browser, base)
+    await verifyPatientAvailabilityUsesCourseSchedule(browser, base)
+    await verifyOptionalProcedureAvailabilityUsesMandatoryGap(browser, base)
+    await verifyCourseProcedureFrequencyAvailability(browser, base)
+    await verifyAppointmentWrites(browser, base)
+    await verifyStaleCourseIdentityThroughAvailability(browser, base)
+    await verifyLegacyPlanOnlyAvailabilityScope(browser, base)
     await verifyFrequencyToast(browser, base)
     await verifyScheduleFeedback(browser, base)
+    await verifyManualAppointmentSelection(browser, base)
     await verifyGenerationGuards(browser, base)
     for (const mode of ["success", "exhausted", "infeasible", "confirmation", "stale"]) {
       await verify(browser, base, mode)

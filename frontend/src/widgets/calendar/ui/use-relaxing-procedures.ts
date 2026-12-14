@@ -4,16 +4,23 @@ import {useEffect, useState} from "react"
 import type {Procedure} from "@/entities/procedure"
 import {getClientData} from "@/shared/api/backend-client"
 
-export const useRelaxingProcedures = () => {
-  const [relaxingIds, setRelaxingIds] = useState<Set<string>>(new Set())
+export const useCalendarProcedures = () => {
+  const [procedures, setProcedures] = useState<Procedure[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [hasError, setHasError] = useState(false)
   useEffect(() => {
     let active = true
     const refresh = async () => {
       try {
         const procedures = await getClientData<Procedure[]>("/v1/procedures")
-        if (active) setRelaxingIds(new Set(procedures.filter((procedure) => procedure.isRelaxing).map((procedure) => procedure.id)))
+        if (active) {
+          setProcedures(procedures)
+          setHasError(false)
+        }
       } catch {
-        // Retain the last known catalog on a network failure.
+        if (active) setHasError(true)
+      } finally {
+        if (active) setIsLoading(false)
       }
     }
     const onVisibility = () => { if (document.visibilityState === "visible") void refresh() }
@@ -26,5 +33,5 @@ export const useRelaxingProcedures = () => {
       document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])
-  return relaxingIds
+  return {procedures, isLoading, hasError}
 }

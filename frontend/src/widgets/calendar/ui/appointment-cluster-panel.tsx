@@ -43,22 +43,19 @@ export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => 
   if (!cluster || typeof document === "undefined") return null
 
   const first = cluster.appointments[0]
-  const byCourse = new Map<string, Appointment[]>()
+  const byPatient = new Map<number, Appointment>()
   for (const appointment of cluster.appointments) {
-    const date = appointment.sourcePlanDate || cluster.day
-    const items = byCourse.get(date) ?? []
-    items.push(appointment)
-    byCourse.set(date, items)
+    if (appointment.patientNumber && !byPatient.has(appointment.patientNumber)) {
+      byPatient.set(appointment.patientNumber, appointment)
+    }
   }
-  const courseAppointments = [...byCourse].sort(([a], [b]) => a.localeCompare(b)).map(([date, items]) => {
-    const patients = [...new Set(items.flatMap((item) => item.patientNumber ? [item.patientNumber] : []))]
-    // The representative is used only for navigation, never for editing a session.
-    return {...items[0], sourcePlanDate: date, patientNumber: patients.length === 1 ? patients[0] : undefined}
-  })
+  const patientAppointments = [...byPatient.values()].sort((a, b) => (a.patientNumber ?? 0) - (b.patientNumber ?? 0))
+  const unlinkedAppointment = cluster.appointments.find((item) => !item.patientNumber)
+  const openWorkspaceAppointment = {...(unlinkedAppointment ?? first), patientNumber: undefined}
   return createPortal(
     <section
       aria-label="Сеансы в группе"
-      className="fixed z-[60] flex w-[min(21rem,calc(100vw-2rem))] max-h-[min(35rem,80dvh)] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl"
+      className="fixed z-[60] flex w-[min(21rem,calc(100vw-2rem))] max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl"
       data-appointment-cluster-panel
       role="dialog"
       style={{left: cluster.left, top: cluster.top}}
@@ -66,7 +63,7 @@ export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => 
       <div className="mb-2 flex items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold">{cluster.appointments.length} сеансов в группе</h3>
-          <p className="text-xs text-slate-600">Потяните «Перетащить» на свободное время календаря.</p>
+          <p className="text-xs text-slate-600">Удерживайте «Перетащить»: список закроется и освободит календарь. Для ручного выбора времени откройте запись.</p>
         </div>
         <Button aria-label="Закрыть список" className="size-7 shrink-0 rounded-md" onClick={onClose} size="icon" type="button" variant="ghost">×</Button>
       </div>
@@ -99,12 +96,13 @@ export const AppointmentClusterPanel = (props: AppointmentClusterPanelProps) => 
       </div>
       <div className="mt-3 grid shrink-0 gap-2 border-t border-slate-100 pt-3">
         <div className="grid max-h-[min(12rem,35dvh)] gap-2 overflow-y-auto">
-          {courseAppointments.map((appointment) => (
-            <Button className="h-auto min-h-9 rounded-lg text-xs whitespace-normal" key={appointment.sourcePlanDate} onClick={() => onAssignProcedure(appointment, cluster.day)} type="button" variant="outline">
-              {appointment.patientNumber ? `Назначить процедуру пациенту ${appointment.patientNumber}` : "Открыть назначения пациентов"}
-              {courseAppointments.length > 1 && ` · ${appointment.sourcePlanDate.split("-").reverse().join(".")}`}
+          {(patientAppointments.length > 1 || unlinkedAppointment || patientAppointments.length === 0) && <Button className="h-auto min-h-9 rounded-lg text-xs whitespace-normal" onClick={() => onAssignProcedure(openWorkspaceAppointment, cluster.day)} type="button" variant="outline">
+              Открыть назначения пациентов
             </Button>
-          ))}
+          }
+          {patientAppointments.map((appointment) => <Button className="h-auto min-h-9 rounded-lg text-xs whitespace-normal" key={`patient-${appointment.patientNumber}`} onClick={() => onAssignProcedure(appointment, cluster.day)} type="button" variant="outline">
+            Назначить процедуру пациенту {appointment.patientNumber}
+          </Button>)}
         </div>
         <Button className="h-9 rounded-lg text-xs" onClick={() => onCreate(first)} type="button" variant="ghost">
           Новая отдельная запись

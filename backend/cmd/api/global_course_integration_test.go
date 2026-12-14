@@ -39,6 +39,13 @@ func testGlobalGenerationIntegration(t *testing.T, plans []patientPlan, procedur
 		if path == "/v1/procedures" {
 			req = catalogMutationRequest(t, api, method, path, bytes.NewReader(body))
 		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			response := scheduleAPIRequest(t, method, path, payload, handler)
+			if response.Code != http.StatusOK {
+				t.Fatalf("%s %s: %d %s", method, path, response.Code, response.Body.String())
+			}
+			return response
+		}
 		response := httptest.NewRecorder()
 		handler(response, req)
 		if response.Code != http.StatusOK {

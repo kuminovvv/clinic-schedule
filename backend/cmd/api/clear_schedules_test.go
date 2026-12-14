@@ -109,11 +109,15 @@ func TestClearSchedulesIntegration(t *testing.T) {
 		if response.Code != http.StatusNoContent {
 			t.Fatalf("clear attempt %d: HTTP %d %s", attempt, response.Code, response.Body.String())
 		}
-		for _, table := range []string{"appointments", "schedule_reports", "day_plans", "day_plan_patients", "day_plan_items"} {
+		for _, table := range []string{"appointments", "schedule_reports", "day_plan_patients", "day_plan_items", "patient_absences"} {
 			var count int
 			if err := db.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 0 {
 				t.Fatalf("%s not empty after clear: count=%d error=%v", table, count, err)
 			}
+		}
+		var planCount, activeCount int
+		if err := db.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE is_active) FROM day_plans").Scan(&planCount, &activeCount); err != nil || planCount != 1 || activeCount != 1 {
+			t.Fatalf("clear must leave exactly one empty active workspace: plans=%d active=%d error=%v", planCount, activeCount, err)
 		}
 		var procedureCount, timeStep int
 		if err := db.QueryRow(ctx, "SELECT count(*) FROM procedures").Scan(&procedureCount); err != nil || procedureCount != 1 {

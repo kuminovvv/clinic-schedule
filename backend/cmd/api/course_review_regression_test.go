@@ -40,7 +40,7 @@ func TestCourseValidationPreservesContiguousNonGridDurations(t *testing.T) {
 	}
 }
 
-func TestProtectedCourseSessionOutsideHoursRejectsRegeneration(t *testing.T) {
+func TestProtectedCourseSessionOutsideHoursRequiresManualSelection(t *testing.T) {
 	db := isolatedScheduleDatabase(t)
 	api := &server{db: db}
 	ctx := context.Background()
@@ -55,17 +55,45 @@ func TestProtectedCourseSessionOutsideHoursRejectsRegeneration(t *testing.T) {
 	if _, err := db.Exec(ctx, "UPDATE calendar_settings SET work_week=$1 WHERE id=1", workJSON); err != nil {
 		t.Fatal(err)
 	}
-	for _, preview := range []bool{true, false} {
-		body, _ := json.Marshal(scheduleRequest{Date: date, Preview: preview})
-		w := httptest.NewRecorder()
-		api.generate(w, httptest.NewRequest(http.MethodPost, "/v1/schedules/generate", bytes.NewReader(body)))
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "protected session conflicts") {
-			t.Fatalf("expected protected conflict: %d %s", w.Code, w.Body.String())
-		}
+	previewResponse := scheduleAPIRawRequest(t, http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date, Preview: true}, api.generate)
+	if previewResponse.Code != http.StatusOK {
+		t.Fatalf("manual conflict must be returned as a selectable preview: %d %s", previewResponse.Code, previewResponse.Body.String())
+	}
+	var preview scheduleResponse
+	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if !preview.SelectionRequired || len(preview.SelectableAppointments) != 1 || len(preview.PreserveAppointmentIDs) != 1 {
+		t.Fatalf("outside-hours manual session should require an explicit keep/replan choice: %+v", preview)
+	}
+	applySelected := scheduleAPIRawRequest(t, http.MethodPost, "/v1/schedules/generate", scheduleRequest{
+		Date: date, SnapshotToken: preview.SnapshotToken, PreserveAppointmentIDs: preview.PreserveAppointmentIDs,
+	}, api.generate)
+	if applySelected.Code != http.StatusConflict {
+		t.Fatalf("conflicting manual session must not be applied: %d %s", applySelected.Code, applySelected.Body.String())
+	}
+	revisedResponse := scheduleAPIRawRequest(t, http.MethodPost, "/v1/schedules/generate", scheduleRequest{
+		Date: date, Preview: true, PreserveAppointmentIDs: []string{},
+	}, api.generate)
+	if revisedResponse.Code != http.StatusOK {
+		t.Fatalf("preview after deselecting the outside-hours session: %d %s", revisedResponse.Code, revisedResponse.Body.String())
+	}
+	var revised scheduleResponse
+	if err := json.Unmarshal(revisedResponse.Body.Bytes(), &revised); err != nil {
+		t.Fatal(err)
+	}
+	if revised.SelectionRequired || revised.UnscheduledCount != 0 || revised.PreserveAppointmentIDs == nil || len(revised.PreserveAppointmentIDs) != 0 {
+		t.Fatalf("deselecting the invalid manual session should allow a fresh schedule: %+v", revised)
+	}
+	applyRevised := scheduleAPIRawRequest(t, http.MethodPost, "/v1/schedules/generate", scheduleRequest{
+		Date: date, SnapshotToken: revised.SnapshotToken, PreserveAppointmentIDs: []string{},
+	}, api.generate)
+	if applyRevised.Code != http.StatusOK {
+		t.Fatalf("apply schedule after deselecting invalid manual session: %d %s", applyRevised.Code, applyRevised.Body.String())
 	}
 	var count int
-	if err := db.QueryRow(ctx, "SELECT count(*) FROM appointments WHERE source_plan_date=$1 AND manually_modified AND start_at::time='09:00' AND status='scheduled'", date).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("protected record changed: %d %v", count, err)
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM appointments WHERE source_plan_date=$1 AND status='scheduled' AND start_at::time >= '10:30'", date).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("the selected schedule should replace the invalid manual row with an in-hours appointment: %d %v", count, err)
 	}
 }
 
@@ -88,6 +116,13 @@ func TestOptionalManualEditsRequireMandatoryAnchors(t *testing.T) {
 		}
 		if id != "" {
 			req.SetPathValue("id", id)
+		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			w := scheduleAPIRequest(t, method, path, payload, handler)
+			if w.Code != want {
+				t.Fatalf("%s %s: want %d got %d: %s", method, path, want, w.Code, w.Body.String())
+			}
+			return w
 		}
 		w := httptest.NewRecorder()
 		handler(w, req)
@@ -125,16 +160,22 @@ func TestOptionalManualEditsRequireMandatoryAnchors(t *testing.T) {
 		t.Fatalf("rejected edit changed the saved session: %d %v", unchanged, err)
 	}
 	// The automatic anchors can be packed contiguously without the extra.
-	// Do not shift them to satisfy a manual optional booking, and do not
-	// silently erase that booking either.
-	for _, preview := range []bool{true, false} {
-		response := call(http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date, Preview: preview}, api.generate, "", 409)
-		if !strings.Contains(response.Body.String(), "protected optional session does not fit new mandatory schedule") {
-			t.Fatalf("expected explicit optional conflict: %s", response.Body.String())
-		}
-		if err := db.QueryRow(ctx, "SELECT count(*) FROM appointments WHERE source_plan_date=$1 AND status='scheduled'", date).Scan(&unchanged); err != nil || unchanged != 3 {
-			t.Fatalf("optional conflict changed existing schedule: %d %v", unchanged, err)
-		}
+	// The preview must expose the manually edited optional session so the
+	// user can choose whether it stays fixed or is recalculated.
+	conflictResponse := call(http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date, Preview: true}, api.generate, "", 200)
+	var conflictPreview scheduleResponse
+	if err := json.Unmarshal(conflictResponse.Body.Bytes(), &conflictPreview); err != nil {
+		t.Fatal(err)
+	}
+	if !conflictPreview.SelectionRequired || len(conflictPreview.SelectableAppointments) != 1 || conflictPreview.SelectableAppointments[0].ID != "extra" {
+		t.Fatalf("expected explicit optional selection conflict: %+v", conflictPreview)
+	}
+	applyConflict := call(http.MethodPost, "/v1/schedules/generate", scheduleRequest{Date: date, PreserveAppointmentIDs: conflictPreview.PreserveAppointmentIDs}, api.generate, "", 409)
+	if !strings.Contains(applyConflict.Body.String(), "protected optional session does not fit new mandatory schedule") {
+		t.Fatalf("expected selected optional conflict on apply: %s", applyConflict.Body.String())
+	}
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM appointments WHERE source_plan_date=$1 AND status='scheduled'", date).Scan(&unchanged); err != nil || unchanged != 3 {
+		t.Fatalf("optional conflict changed existing schedule: %d %v", unchanged, err)
 	}
 	// With fixed mandatory anchors, the extra still fits and regeneration
 	// must preserve it.

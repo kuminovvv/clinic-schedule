@@ -25,6 +25,13 @@ export const getServerData = async <T>(path: string): Promise<T> => {
   return response.json() as Promise<T>
 }
 
+export const getServerDataAllowConflict = async <T>(path: string): Promise<{data: T | null; conflict: boolean}> => {
+  const response = await fetch(getBackendBaseUrl() + path, {cache: "no-store"})
+  if (response.status === 409) return {data: null, conflict: true}
+  if (!response.ok) throw new Error("Backend request failed: " + response.status)
+  return {data: await response.json() as T, conflict: false}
+}
+
 export const getServerDataWithRevision = async <T>(path: string): Promise<{data: T; revision: number}> => {
   const response = await fetch(getBackendBaseUrl() + path, {cache: "no-store"})
   if (!response.ok) throw new Error("Backend request failed: " + response.status)

@@ -39,6 +39,10 @@
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
     --color-card: var(--card);
+    --color-site-surface: var(--site-surface);
+    --color-site-text: var(--site-text);
+    --color-site-muted: var(--site-muted);
+    --color-site-border: var(--site-border);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -48,14 +52,18 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 :root {
-    --background: #f5f5f5;
+    --background: #f4f6fa;
     --foreground: oklch(0.145 0 0);
+    --site-surface: #ffffff;
+    --site-text: #172033;
+    --site-muted: #7b8798;
+    --site-border: #e6eaf0;
     --card: #ffffff;
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
@@ -63,7 +71,7 @@
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
+    --border: #e5e9f0;
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
     --chart-1: oklch(0.87 0 0);
@@ -82,25 +90,13 @@
     --sidebar-ring: oklch(0.708 0 0);
 }
 
-.settings-layout-container {
-    --settings-sidebar-offset: 0px;
-}
-
-@media (min-width: 80rem) {
-    .settings-layout-container {
-        --settings-sidebar-offset: max(calc((100vw - 80rem) / 2), 0px);
-    }
-}
-
-@media (min-width: 96rem) {
-    .settings-layout-container {
-        --settings-sidebar-offset: max(calc((100vw - 96rem) / 2), 0px);
-    }
-}
-
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
+    --site-surface: var(--card);
+    --site-text: var(--foreground);
+    --site-muted: var(--muted-foreground);
+    --site-border: var(--border);
     --card: oklch(0.205 0 0);
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
@@ -140,6 +136,7 @@
     body {
         @apply bg-background text-foreground;
         font-family: var(--font-geist-sans), Arial, sans-serif;
+        letter-spacing: -0.01em;
     }
 
     html {
@@ -148,122 +145,56 @@
     }
 }
 
-.calendar-appointment-card {
-    container-name: appointment-card;
-    container-type: size;
-}
-
-.calendar-appointment-content {
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
-}
-
-.calendar-appointment-title,
-.calendar-appointment-time {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.calendar-appointment-procedure::before {
-    content: " · ";
-}
-
-@container appointment-card (max-width: 170px) and (min-height: 35px) {
-    .calendar-appointment-title {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 1px;
-        white-space: normal;
+/* Desktop-first, Apple-inspired surfaces: opaque fills, restrained borders,
+   clear hierarchy and no Liquid Glass effects. */
+@layer base {
+    ::selection {
+        background: #dbeafe;
+        color: #1e3a8a;
     }
 
-    .calendar-appointment-patient,
-    .calendar-appointment-procedure {
-        display: block;
-        width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        overflow-wrap: anywhere;
-        white-space: normal;
+    button, input, select, textarea {
+        font: inherit;
     }
 
-    .calendar-appointment-procedure {
-        font-size: 10px;
-        font-weight: 500;
-        line-height: 1.1;
-    }
-
-    .calendar-appointment-procedure::before {
-        content: none;
+    :focus-visible {
+        outline: 2px solid #3b82f6;
+        outline-offset: 2px;
     }
 }
 
-.calendar-appointment-time {
-    opacity: 0.75;
+@page calendar {
+    size: A4 landscape;
+    margin: 12mm 10mm;
 }
 
-@container appointment-card (max-height: 34px) {
-    .calendar-appointment-content {
-        flex-direction: row;
-        align-items: center;
-        gap: 0.25rem;
+@media print {
+    html:has([data-print-report]) {
+        min-height: 0 !important;
+        height: auto !important;
+        overflow: visible !important;
+        scrollbar-gutter: auto !important;
     }
 
-    .calendar-appointment-title {
-        flex: 1 1 0%;
+    body:has([data-print-report]) {
+        display: block !important;
+        width: 100% !important;
+        min-height: 0 !important;
+        height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: #fff !important;
     }
 
-    .calendar-appointment-time {
-        max-width: 45%;
-        flex: 0 1 auto;
-        text-align: right;
-    }
-}
-
-@container appointment-card (max-width: 170px) and (max-height: 34px) {
-    .calendar-appointment-content {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 0;
+    body:has([data-print-report]) * {
+        visibility: hidden !important;
+        transition: none !important;
+        animation: none !important;
     }
 
-    .calendar-appointment-title {
-        display: flex;
-        flex-direction: column;
-        gap: 0;
-        flex: 1 1 auto;
-        white-space: normal;
-        font-size: 9px;
-        line-height: 10px;
-    }
-
-    .calendar-appointment-patient,
-    .calendar-appointment-procedure {
-        display: block;
-        width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .calendar-appointment-procedure {
-        font-size: 8px;
-        line-height: 9px;
-    }
-
-    .calendar-appointment-procedure::before {
-        content: none;
-    }
-
-    .calendar-appointment-time {
-        display: none;
+    body:has([data-print-report]) [data-print-report],
+    body:has([data-print-report]) [data-print-report] * {
+        visibility: visible !important;
     }
 }

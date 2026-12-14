@@ -85,6 +85,22 @@ restore_previous_configuration() {
 
 # This release does not implement SCHED-04. Never proceed when drafts exist,
 # and fail closed when their presence/absence cannot be verified.
+active_workspace_migration_ready() {
+  local workspace_state
+  if ! workspace_state="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT CASE WHEN count(*) <= 1 OR count(*) FILTER (WHERE COALESCE(to_jsonb(d)->>'is_active','false')='true') = 1 THEN 'safe' ELSE 'needs-selection' END FROM day_plans d")"; then
+    return 1
+  fi
+  [[ "$workspace_state" == safe ]]
+}
+
+uuid_identity_rollback_safe() {
+  local identity_state
+  if ! identity_state="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT CASE WHEN to_regclass('public.schema_migrations') IS NULL THEN 'unknown' WHEN EXISTS (SELECT 1 FROM schema_migrations WHERE name='022_course_identity_primary_keys.sql') THEN 'blocked' ELSE 'safe' END")"; then
+    return 1
+  fi
+  [[ "$identity_state" == safe ]]
+}
+
 schedule_drafts_empty_or_absent() {
   local draft_table empty_drafts
   if ! draft_table="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT to_regclass('public.schedule_drafts') IS NOT NULL")" || [[ "$draft_table" != t && "$draft_table" != f ]]; then
@@ -109,12 +125,17 @@ finish() {
     if [[ "$had_compose" == true ]]; then
       compose stop frontend || rollback_blocked=true
       compose stop backend || rollback_blocked=true
-      # Older backends ignore alternative prerequisites, optional sessions and
-      # saved schedule drafts. Fail closed if any feature is used or cannot be checked.
+      # Older backends ignore alternative prerequisites, optional sessions,
+      # additional course sessions and saved schedule drafts. Fail closed if
+      # any feature is used or cannot be checked.
       # to_jsonb also works against pre-018/019 tables.
       local safe_to_rollback
-      if [[ "$rollback_blocked" == true ]] || ! safe_to_rollback="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT NOT EXISTS (SELECT 1 FROM day_plan_items i WHERE COALESCE(jsonb_array_length(to_jsonb(i)->'prerequisite_alternative_ids'),0)>0) AND NOT EXISTS (SELECT 1 FROM procedures p WHERE to_jsonb(p)->>'is_optional'='true') AND NOT EXISTS (SELECT 1 FROM appointments a WHERE to_jsonb(a)->>'is_optional'='true')")" || [[ "$safe_to_rollback" != t ]]; then
-        echo "Automatic rollback blocked: optional sessions or alternative prerequisites exist, or the database/writers could not be checked. Recover with a compatible release. Configuration backup: $backup_dir" >&2
+      if [[ "$rollback_blocked" == true ]] || ! safe_to_rollback="$(compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -U clinic_schedule -d clinic_schedule -c "SELECT NOT EXISTS (SELECT 1 FROM day_plan_items i WHERE COALESCE(jsonb_array_length(to_jsonb(i)->'prerequisite_alternative_ids'),0)>0) AND NOT EXISTS (SELECT 1 FROM procedures p WHERE to_jsonb(p)->>'is_optional'='true') AND NOT EXISTS (SELECT 1 FROM appointments a WHERE to_jsonb(a)->>'is_optional'='true') AND NOT EXISTS (SELECT 1 FROM appointments a WHERE to_jsonb(a)->>'is_additional'='true')")" || [[ "$safe_to_rollback" != t ]]; then
+        echo "Automatic rollback blocked: optional or additional sessions, alternative prerequisites, or an unverifiable database/writer state exist. Recover with a compatible release. Configuration backup: $backup_dir" >&2
+        rollback_blocked=true
+      fi
+      if [[ "$rollback_blocked" == false ]] && ! uuid_identity_rollback_safe; then
+        echo "Automatic rollback blocked: migration 022_course_identity_primary_keys has removed date-based keys required by the previous backend. Restore a matching pre-022 database backup or deploy a UUID-compatible backend. Configuration backup: $backup_dir" >&2
         rollback_blocked=true
       fi
       if [[ "$rollback_blocked" == false ]] && ! schedule_drafts_empty_or_absent; then
@@ -185,6 +206,14 @@ fi
 if [[ -f "$APP_DIR/deploy/backup.sh" ]]; then
   cp -p -- "$APP_DIR/deploy/backup.sh" "$backup_dir/backup.sh"
   had_backup_script=true
+fi
+
+# Migration 025 cannot infer which historical plan should become the single
+# active workspace. Require an explicit operator choice before changing config
+# or pulling a release when an existing database contains multiple plans.
+if [[ "$had_compose" == true ]] && ! active_workspace_migration_ready; then
+  echo "Release blocked: select exactly one day_plans.plan_id as is_active before deployment. See docs/COURSE_IDENTITY_REDESIGN.md; no application configuration has been changed." >&2
+  exit 1
 fi
 
 # Keep the existing secret values and file permissions. Do not source .env

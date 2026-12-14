@@ -1,6 +1,7 @@
 export type Severity = "high" | "medium" | "low"
 export type PatientPlan = {
   patientNumber: number
+  courseId?: string
   severity: Severity
   arrivalDate: string
   departureDate: string
@@ -15,7 +16,8 @@ export type PatientPlan = {
   procedurePrerequisiteAlternatives?: Record<string, string[]>
 }
 export type SavedDayPlan = {
-  date: string
+  planId?: string
+  name?: string
   revision: number
   selectedPatientNumber: number | null
   plans: PatientPlan[]

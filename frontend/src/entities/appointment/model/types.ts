@@ -12,8 +12,11 @@ export type Appointment = {
   patientNumber?: number
   procedureId?: string
   sourcePlanDate?: string
+  sourcePlanId?: string
+  sourceCourseId?: string
   room?: string
   optional?: boolean
+  isAdditional?: boolean
 }
 
 export type AppointmentInput = Omit<Appointment, "id">

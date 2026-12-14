@@ -7,6 +7,9 @@
     "build": "next build && node scripts/prepare-standalone.mjs",
     "start": "node scripts/start-standalone.mjs",
     "lint": "eslint",
+    "test:calendar-default-start": "node --experimental-strip-types scripts/test-calendar-default-start.mjs",
+    "test:schedule-feedback": "node --experimental-strip-types scripts/test-schedule-feedback.mjs",
+    "test:week-grid-resize-scope": "node --experimental-strip-types scripts/test-week-grid-resize-scope.mjs",
     "test:course-notifications": "node scripts/check-course-notifications.mjs",
     "icon": "node scripts/generate-icon.mjs"
   },
@@ -16,7 +19,7 @@
     "cn": "^0.5.0",
     "date-fns": "^4.4.0",
     "geist": "^1.8.2",
-    "next": "16.4.6",
+    "next": "16.5.1",
     "react": "19.3.0",
     "react-day-picker": "^10.0.2",
     "react-dom": "19.3.0",
@@ -29,11 +32,17 @@
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.1",
     "playwright": "1.65.1",
-    "shadcn": "^4.22.1",
+    "shadcn": "^4.24.1",
     "tailwindcss": "^4",
     "typescript": "^5"
   },
-  "packageManager": "pnpm@10.23.0"
+  "packageManager": "pnpm@10.23.0",
+  "pnpm": {
+    "overrides": {
+      "cross-spawn": "7.1.1",
+      "minimatch@10": "11.0.13"
+    }
+  }
 }

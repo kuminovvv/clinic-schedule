@@ -27,6 +27,9 @@ func TestOptionalRoomCatalogGenerationAndManualConflicts(t *testing.T) {
 		if method == http.MethodPut && len(path) > len("/v1/appointments/") && path[:len("/v1/appointments/")] == "/v1/appointments/" {
 			req.SetPathValue("id", path[len("/v1/appointments/"):])
 		}
+		if path == "/v1/schedules/generate" || path == "/v1/schedules/supplement" {
+			return scheduleAPIRequest(t, method, path, data, handler)
+		}
 		handler(res, req)
 		return res
 	}

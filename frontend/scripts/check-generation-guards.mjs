@@ -2,8 +2,9 @@ import assert from "node:assert/strict"
 import {courseDate} from "./course-notification-fixture.mjs"
 
 const complete = {appointments: [], scheduledCount: 2, unscheduledCount: 0,
-  searchStatus: "complete", optionalRequestedCount: 2, optionalScheduledCount: 1,
-  optionalSkippedCount: 1, warnings: [], unscheduledDetails: []}
+  searchStatus: "complete", operation: "replace", snapshotToken: "fixture-snapshot",
+  addedCount: 0, preservedCount: 0, removedCount: 0, preservedAppointments: [], removedAppointments: [],
+  optionalRequestedCount: 2, optionalScheduledCount: 1, optionalSkippedCount: 1, warnings: [], unscheduledDetails: []}
 
 const verifyMalformedPreview = async (browser, base) => {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}})
@@ -27,14 +28,14 @@ const verifyMalformedPreview = async (browser, base) => {
     await page.goto(`${base}/schedule/patients?date=${courseDate}`)
     for (const changes of invalidCases) {
       response = {...complete, ...changes}
-      await page.getByRole("button", {name: "Составить курс процедур"}).click()
+      await page.getByRole("button", {name: "Составить расписание", exact: true}).click()
       const notice = page.locator('[data-slot="toast"][data-type="error"]').filter({hasText: "Не удалось прочитать полученные данные"})
       await notice.waitFor()
       await notice.locator('button[aria-label="Закрыть уведомление"]').click()
       await page.getByRole("button", {name: "Проверить предупреждения 1", exact: true}).click()
       const panel = page.locator('[data-slot="sheet-content"]')
       await panel.getByRole("heading", {name: "Не удалось прочитать полученные данные"}).waitFor()
-      assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
+      assert.equal(await panel.getByRole("button", {name: "Составить расписание", exact: true}).count(), 0)
       await panel.getByRole("button", {name: "Закрыть", exact: true}).click()
       await panel.waitFor({state: "hidden"})
       assert.equal(new URL(page.url()).pathname, "/schedule/patients")
@@ -67,28 +68,28 @@ const verifyRevertedConfirmation = async (browser, base) => {
     await changeCount(String(Number(original) + 1))
     await changeCount(original)
     const run = async () => {
-      await page.getByRole("button", {name: "Составить курс процедур"}).click()
-      const notice = page.locator('[data-slot="toast"][data-type="constraint"]').filter({hasText: "Проверьте ограничения курса"})
+      await page.getByRole("button", {name: "Составить расписание", exact: true}).click()
+      const notice = page.locator('[data-slot="toast"][data-type="constraint"]').filter({hasText: "Предпросмотр нового расписания"})
       await notice.waitFor()
       await notice.locator('button[aria-label="Закрыть уведомление"]').click()
       await page.getByRole("button", {name: "Проверить предупреждения 1", exact: true}).click()
     }
     const panel = page.locator('[data-slot="sheet-content"]')
     await run()
-    await panel.getByRole("button", {name: "Продолжить", exact: true}).waitFor()
+    await panel.getByRole("button", {name: "Составить расписание", exact: true}).waitFor()
     await panel.getByRole("button", {name: "Вернуться к назначениям"}).click()
     await panel.waitFor({state: "hidden"})
     await changeCount(String(Number(original) + 1))
-    await page.getByRole("button", {name: "Проверить предупреждения 0", exact: true}).waitFor()
+    await page.getByRole("button", {name: "Предпросмотр устарел", exact: true}).waitFor()
     await changeCount(original)
-    await page.getByRole("button", {name: "Проверить предупреждения 0", exact: true}).click()
+    await page.getByRole("button", {name: "Предпросмотр устарел", exact: true}).click()
     await panel.getByRole("heading", {name: "Результат расчёта устарел"}).waitFor()
-    assert.equal(await panel.getByRole("button", {name: "Продолжить", exact: true}).count(), 0)
+    assert.equal(await panel.getByRole("button", {name: "Составить расписание", exact: true}).count(), 0)
     assert.deepEqual(requests, ["preview"])
     await panel.getByRole("button", {name: "Закрыть", exact: true}).click()
     await panel.waitFor({state: "hidden"})
     await run()
-    await panel.getByRole("button", {name: "Продолжить", exact: true}).click()
+    await panel.getByRole("button", {name: "Составить расписание", exact: true}).click()
     await page.waitForURL(url => url.pathname === "/")
     assert.deepEqual(requests, ["preview", "preview", "save"])
     assert.deepEqual(errors, [])
