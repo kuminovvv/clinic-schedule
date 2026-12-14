@@ -34,9 +34,9 @@ bash /opt/clinic-schedule/.releases/v1.0.0/deploy.sh v1.0.0
 
 Do not re-point an existing Git tag; make a new release tag for code changes. A deployment rollback only changes containers and configuration. Database migrations that already ran are **not** reversed. Keep external database backups before schema-changing releases.
 
-### Compatibility boundary: migrations 018, 019 and 022
+### Compatibility boundary: migrations 018, 019, 022 and 026
 
-Migration 018 adds optional procedures and appointment classification; migration 019 adds alternative prerequisites without changing existing single prerequisites. Older backends cannot preserve the new semantics. Once either feature is used, do **not** run an older release script or start a backend without support for these features. Roll forward with a compatible build instead. The new deploy script refuses automatic rollback whenever optional flags or alternatives exist (or the database/writer check fails), does not restart the old writers and retains the configuration backup. This is intentionally conservative even when the previous version might support both features.
+Migration 018 adds optional procedures and appointment classification; migration 019 adds alternative prerequisites without changing existing single prerequisites. Migration 026 adds explicitly classified additional course sessions outside treatment dates. Older backends cannot preserve these semantics. Once optional flags, alternatives, or additional sessions are used, do **not** run an older release script or start a backend without support for these features. Roll forward with a compatible build instead. The new deploy script refuses automatic rollback whenever optional flags, alternatives, or `is_additional=true` appointments exist (or the database/writer check fails), does not restart the old writers and retains the configuration backup. This is intentionally conservative even when the previous version might support some of these features.
 
 Migration 022 replaces date-based plan/course keys with UUID keys and removes
 date uniqueness so multiple plans can share a date. The previous backend still
@@ -64,6 +64,8 @@ SELECT NOT EXISTS (
   SELECT 1 FROM procedures p WHERE to_jsonb(p)->>'is_optional'='true'
 ) AND NOT EXISTS (
   SELECT 1 FROM appointments a WHERE to_jsonb(a)->>'is_optional'='true'
+) AND NOT EXISTS (
+  SELECT 1 FROM appointments a WHERE to_jsonb(a)->>'is_additional'='true'
 );
 ```
 
@@ -73,8 +75,12 @@ Only a successful `t` result permits consideration of a backend predating these 
 
 Migration 020 belongs to the separate `feat/manual-session-placement` branch and the SCHED-04 manual-placement feature. That feature has not been merged into `main`; the current Fast Go/CP-SAT release deliberately does not include migration 020 or its draft API. Do not copy the migration into this release or merge the SCHED-04 feature as part of this work.
 
-The existing local `clinic_schedule` database already has `020_schedule_drafts.sql` recorded as applied. Its `schedule_drafts` table currently contains zero rows. The current release branch deliberately omits migration 020 and all draft API/UI, but includes migrations 021–025. The backend migration runner applies migration files present in the release and leaves unknown, already-applied migration records and their schema objects untouched. Consequently, this database can retain the empty table, while a fresh database created from this release receives migrations 001–019 and 021–025. Migration 022 conditionally migrates `schedule_drafts` to `plan_id` only if the table already exists; it does not create the table. Do not drop the table or delete its migration record to make the two schemas look identical.
+The existing local `clinic_schedule` database already has `020_schedule_drafts.sql` recorded as applied. Its `schedule_drafts` table currently contains zero rows. The current release branch deliberately omits migration 020 and all draft API/UI, but includes migrations 021–026. The backend migration runner applies migration files present in the release and leaves unknown, already-applied migration records and their schema objects untouched. Consequently, this database can retain the empty table, while a fresh database created from this release receives migrations 001–019 and 021–026. Migration 022 conditionally migrates `schedule_drafts` to `plan_id` only if the table already exists; it does not create the table. Do not drop the table or delete its migration record to make the two schemas look identical.
 
 The table has `ON DELETE CASCADE` to `day_plans`. A database with saved draft rows is not compatible with this release: the current backend cannot resume or publish those drafts, and course deletion can cascade-delete them. Preserve the drafts and use a compatible SCHED-04 build or resolve them only with explicit approval. Before making a backup or running migrations, the deployment script stops both writers and refuses the upgrade if the table contains rows or its state cannot be checked; it restores the previous configuration and restarts the previous release. The automatic rollback guard applies the same empty-or-absent check and preserves the configuration backup if drafts exist or the check fails.
+
+### Migration 026 — additional course sessions
+
+Migration 026 adds `appointments.is_additional`. Such a booking remains linked to its original plan and course but is not part of the course's planned procedure counts or treatment-date range. A backend predating migration 026 does not understand this marker and may reject the schedule or treat the additional booking as an ordinary planned session. The automatic rollback guard therefore blocks restarting an older backend whenever any appointment has `is_additional=true`; use a compatible forward release instead.
 
 GHCR tags are treated as write-once by this pipeline. They are not inherently content-addressed or protected against changes made outside this workflow. For stronger guarantees, configure GitHub tag rulesets and GHCR package access restrictions.

@@ -63,7 +63,7 @@ check_case() {
           fi
           case "$mode" in
             safe|uuid_cutover|uuid_check_failed|pre_drafts|draft|draft_check_failed|draft_rows_failed) echo t ;;
-            alternatives|optional) echo f ;;
+            alternatives|optional|additional) echo f ;;
             db_failed) return 1 ;;
             *) return 1 ;;
           esac ;;
@@ -91,6 +91,7 @@ check_case draft_check_failed blocked
 check_case draft_rows_failed blocked
 check_case alternatives blocked
 check_case optional blocked
+check_case additional blocked
 check_case db_failed blocked
 check_case stop_failed blocked
 
