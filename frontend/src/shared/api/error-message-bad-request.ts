@@ -2,9 +2,12 @@ import type {ApiErrorContext} from "./error-message-context"
 import type {UserErrorMessage} from "./error-message-types"
 
 export const explainBadRequestError = (context: ApiErrorContext): UserErrorMessage => {
-    const {message, isPlan, isSchedule, isProcedure, isAbsence, isSettings} = context
+    const {message, isPlan, isSchedule, isProcedure, isAbsence, isSettings, isCourseSession} = context
     if ((isPlan || isSchedule || isProcedure) && message.includes("invalid request body")) {
         return {type: "warning", title: "Сервер не принял формат данных", description: "Изменения не сохранены. Возможна несовместимость версий приложения и сервера. Не меняйте назначения из-за этой ошибки; проверьте обновление сервера и повторите сохранение."}
+    }
+    if (isCourseSession && message.includes("invalid request body")) {
+        return {type: "error", title: "Сервер не поддерживает формат сеанса", description: "Похоже, интерфейс и серверная часть запущены на разных версиях. Обновите серверную часть и повторите добавление. Сеанс не создан."}
     }
     if (isProcedure && message.includes("linked procedures must preserve their relaxing")) {
         return {type: "warning", title: "Процедура участвует в обязательной подготовке", description: "Сначала измените связанные назначения пациентов, затем измените тип процедуры."}

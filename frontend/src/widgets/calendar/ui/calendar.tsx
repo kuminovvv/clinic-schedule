@@ -39,7 +39,7 @@ export const Calendar = (props: CalendarProps) => {
         patientFilterOptions, selectedPatientOption, assignablePatientNumbers,
         visibleAppointments, selectedPatientContext, filterAppointmentsByPatient,
     } = useCalendarPatientFilter({appointments, patientCourses, savedPatientNumbers, selectedPatientKey, selectedPatientOptionSnapshot})
-    const procedures = useCalendarProcedures()
+    const {procedures, isLoading: proceduresLoading, hasError: proceduresError} = useCalendarProcedures()
     const relaxingProcedureIds = new Set(procedures.filter(item => item.isRelaxing).map(item => item.id))
     const rooms = [...new Map([...procedures, ...appointments, {room: selectedRoom ?? ""}]
         .filter(item => roomKey(item.room))
@@ -59,8 +59,8 @@ export const Calendar = (props: CalendarProps) => {
     })
     const isWeekLoading = isAppointmentsLoading || loadedWeek !== formatDateKey(startOfWeek(selectedDate))
     const {
-        slotPreview, setSlotPreview, availabilitySearch, setAvailabilitySearch,
-        possibleIntervals, previewStillAvailable, openSearch, showSlot, chooseSlot,
+        slotPreview, setSlotPreview, availabilitySearch, setAvailabilitySearch, pendingAdditionalSession,
+        possibleIntervals, previewStillAvailable, openSearch, showSlot, chooseSlot, confirmAdditionalSession, cancelAdditionalSession,
     } = useCalendarAvailability({
         appointments, calendarSettings, selectedDate, currentTime, timeStepMinutes,
         isWeekLoading, storageError, setDialog,
@@ -96,16 +96,16 @@ export const Calendar = (props: CalendarProps) => {
         state={{
             selectedDate, selectedDay, viewMode, selectedRoom, appointments, visibleAppointments,
             patientFilterOptions, selectedPatientOption, selectedPatientContext, assignablePatientNumbers,
-            procedures, relaxingProcedureIds, rooms, calendarSettings, currentTime, isWeekLoading,
+            procedures, proceduresLoading, proceduresError, relaxingProcedureIds, rooms, calendarSettings, currentTime, isWeekLoading,
             storageError, patientCourses, patientCoursesLoading, patientCoursesError, dialog, pendingMove,
-            clearDialogOpen, availabilitySearch, slotPreview, possibleIntervals, previewStillAvailable,
+            clearDialogOpen, availabilitySearch, slotPreview, pendingAdditionalSession, possibleIntervals, previewStillAvailable,
             isExportingPdf, isClearingSchedule, isMovingAppointment, printSnapshot,
         }}
         actions={{
             setSelectedDate, setSelectedDay, setViewMode, setSelectedRoom, setSelectedPatientKey,
             setSelectedPatientOptionSnapshot, setDialog, setPendingMove, setClearDialogOpen,
             setAvailabilitySearch, setSlotPreview, setPatientCoursesReloadVersion, setStorageError,
-            setReloadVersion, openSearch, showSlot, chooseSlot, handleCreate, handleExportPdf,
+            setReloadVersion, openSearch, showSlot, chooseSlot, confirmAdditionalSession, cancelAdditionalSession, handleCreate, handleExportPdf,
             handleClearSchedule, handleSave, handleAddCourseSession, handleDelete, handleMoveAppointment,
             confirmMoveAppointment, handleDuplicate,
         }}

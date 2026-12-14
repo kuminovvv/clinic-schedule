@@ -16,6 +16,7 @@ export type Appointment = {
   sourceCourseId?: string
   room?: string
   optional?: boolean
+  isAdditional?: boolean
 }
 
 export type AppointmentInput = Omit<Appointment, "id">

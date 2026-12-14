@@ -1,5 +1,5 @@
 import type {Appointment} from "@/entities/appointment"
-import {sameAppointmentScope} from "@/entities/appointment"
+import {getCourseSessionRuleError, sameAppointmentScope} from "@/entities/appointment"
 import type {Procedure} from "@/entities/procedure"
 import {canScheduleAt, clockMinutes, workDayForDate, type TimeStepMinutes, type WorkDay} from "@/entities/calendar-settings"
 import {isAlignedToWorkDay} from "@/shared/lib/calendar-default-start"
@@ -9,6 +9,7 @@ type ValidateAppointmentDialogProps = {
     entryMode: "event" | "course-session"
     selectedCourse?: PatientCourseOption
     selectedProcedure?: Procedure
+    procedures: Procedure[]
     date: string
     startTime: string
     endDate: string
@@ -21,20 +22,49 @@ type ValidateAppointmentDialogProps = {
     appointments: Appointment[]
     workWeek: WorkDay[]
     timeStepMinutes: TimeStepMinutes
+    allowAdditionalOutsideCourse?: boolean
+    additionalProcedureAllowed?: boolean
+    isAdditional?: boolean
 }
 
 export const validateAppointmentDialog = (props: ValidateAppointmentDialogProps): string | null => {
     const {
-        entryMode, selectedCourse, selectedProcedure, date, startTime, endDate, endTime,
+        entryMode, selectedCourse, selectedProcedure, procedures, date, startTime, endDate, endTime,
         title, room, effectivePatientNumber, appointment, template, appointments,
-        workWeek, timeStepMinutes,
+        workWeek, timeStepMinutes, allowAdditionalOutsideCourse = false, additionalProcedureAllowed = true, isAdditional = false,
     } = props
     if (entryMode === "course-session" && !selectedCourse) return "Выберите курс пациента."
     if (entryMode === "course-session" && !selectedProcedure) return "Выберите процедуру из каталога."
-    if (entryMode === "course-session" && selectedCourse && (date < selectedCourse.arrivalDate || date > selectedCourse.departureDate)) {
+    if (entryMode === "course-session" && selectedCourse && (date < selectedCourse.arrivalDate || date > selectedCourse.departureDate) && !allowAdditionalOutsideCourse) {
         return `Дата сеанса должна попадать в период лечения ${selectedCourse.arrivalDate.split("-").reverse().join(".")} — ${selectedCourse.departureDate.split("-").reverse().join(".")}.`
     }
+    if (entryMode === "course-session" && selectedCourse && (date < selectedCourse.arrivalDate || date > selectedCourse.departureDate) && allowAdditionalOutsideCourse && !additionalProcedureAllowed) return "Для дополнительного сеанса за пределами курса выберите процедуру, уже включённую в курс."
     if (new Date(`${endDate}T${endTime}`) <= new Date(`${date}T${startTime}`)) return "Время окончания должно быть позже времени начала."
+    if (entryMode === "course-session" && selectedCourse && selectedProcedure) {
+        const courseRuleError = getCourseSessionRuleError({
+            appointments,
+            scope: {
+                patientNumber: selectedCourse.patientNumber,
+                sourceCourseId: selectedCourse.courseId,
+                sourcePlanId: selectedCourse.planId,
+                sourcePlanDate: selectedCourse.planDate,
+                severity: selectedCourse.severity,
+                stayDays: selectedCourse.stayDays,
+                procedureIds: selectedCourse.procedureIds,
+                procedureCounts: selectedCourse.procedureCounts,
+                procedurePrerequisites: selectedCourse.procedurePrerequisites,
+                procedurePrerequisiteOverrides: selectedCourse.procedurePrerequisiteOverrides,
+                procedurePrerequisiteAlternatives: selectedCourse.procedurePrerequisiteAlternatives,
+            },
+            procedure: selectedProcedure,
+            procedures,
+            startAt: `${date}T${startTime}`,
+            endAt: `${endDate}T${endTime}`,
+            isAdditional,
+            excludeAppointmentId: appointment?.id,
+        })
+        if (courseRuleError) return courseRuleError
+    }
 
     const startMinutes = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5))
     const endMinutes = Number(endTime.slice(0, 2)) * 60 + Number(endTime.slice(3, 5))

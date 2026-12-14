@@ -12,9 +12,11 @@ export type CalendarDialogState = {
     initialStartAt: string
     initialEndAt?: string
     initialEntryMode?: "event" | "course-session"
+    initialIsAdditional?: boolean
     appointment?: Appointment
     copyFrom?: Appointment
     initialRoom?: string
+    initialProcedureId?: string
     initialPatientNumber?: number
     initialCourseKey?: string
     initialCourseIdentity?: PatientCourseIdentity

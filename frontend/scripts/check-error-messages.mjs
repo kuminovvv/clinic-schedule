@@ -27,6 +27,7 @@ const cases = [
   [{status:409, reason:"course appointment start must match calendar time step",path:"/v1/appointments/1",method:"PUT"}, "Начало сеанса не соответствует шагу календаря"],
   [{status:409, reason:"protected optional session does not fit new mandatory schedule",path:"/v1/schedules/generate",method:"POST"}, "Защищённая дополнительная процедура больше не помещается"],
   [{status:400, reason:"invalid request body",path:"/v1/day-plans",method:"PUT"}, "Сервер не принял формат данных"],
+  [{status:400, reason:"invalid request body",path:"/v1/course-sessions",method:"POST"}, "Сервер не поддерживает формат сеанса"],
   [{status:400, reason:"linked procedures must preserve their relaxing or non-relaxing role",path:"/v1/procedures",method:"PUT"}, "Процедура участвует в обязательной подготовке"],
   [{status:400, reason:"invalid procedure prerequisite alternatives",path:"/v1/day-plans",method:"PUT"}, "Проверьте альтернативную подготовку"],
   [{status:422, reason:"prerequisite alternatives must be mandatory relaxing procedures",path:"/v1/day-plans",method:"PUT"}, "Проверьте альтернативную подготовку"],
@@ -34,7 +35,9 @@ const cases = [
   [{status:400, reason:"invalid day plan",path:"/v1/day-plans/active",method:"PUT"}, "Не удалось сохранить рабочий план"],
   [{status:400, reason:"patient 6 stayDays does not match the date range",path:"/v1/day-plans/active",method:"PUT"}, "Некорректный период лечения"],
   [{status:422, reason:'patient 3 needs at least 5 sessions of relaxing procedure "Бассейн"',path:"/v1/schedules/generate",method:"POST"}, "Недостаточно расслабляющих сеансов"],
+  [{status:422, reason:"patient 54 has additional sessions for procedures removed from the course; keep those procedures or cancel the additional sessions first",path:"/v1/day-plans/active",method:"PUT"}, "Процедура используется дополнительным сеансом"],
   [{status:400, reason:"unexpected validation",path:"/v1/schedules/generate",method:"POST"}, "Не удалось проверить расписание"],
+  [{status:422, reason:"optional session outside mandatory gap: patient 3, procedure at 2026-12-14 11:30",path:"/v1/course-sessions",method:"POST"}, "Дополнительная процедура вне свободного промежутка"],
 ]
 
 for (const [request, title] of cases) {

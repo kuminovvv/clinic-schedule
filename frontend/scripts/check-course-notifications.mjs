@@ -11,7 +11,7 @@ import {verifyCalendarCourseLink} from "./check-calendar-course-link.mjs"
 import {verifyScheduleFeedback, verifyManualAppointmentSelection} from "./check-schedule-feedback.mjs"
 import {verifyFrequencyToast} from "./check-frequency-toast.mjs"
 import {verifyGenerationGuards} from "./check-generation-guards.mjs"
-import {verifyDesktopCalendar, verifyRoomGrid, verifyAvailabilityRecovery, verifyAvailabilitySelectOpensCourseSession, verifyAppointmentWrites, verifyStaleCourseIdentityThroughAvailability, verifyLegacyPlanOnlyAvailabilityScope, verifyPdfPaginationAndEmpty, verifyDayPlanIndexErrorNotification} from "./check-desktop-calendar.mjs"
+import {verifyDesktopCalendar, verifyRoomGrid, verifyAvailabilityRecovery, verifyAvailabilitySelectOpensCourseSession, verifyPatientAvailabilityUsesCourseSchedule, verifyOptionalProcedureAvailabilityUsesMandatoryGap, verifyCourseProcedureFrequencyAvailability, verifyAppointmentWrites, verifyStaleCourseIdentityThroughAvailability, verifyLegacyPlanOnlyAvailabilityScope, verifyPdfPaginationAndEmpty, verifyDayPlanIndexErrorNotification} from "./check-desktop-calendar.mjs"
 import {verifyCourseIndex} from "./check-course-index.mjs"
 import {verifyProcedureCatalogExperience} from "./check-procedure-catalog.mjs"
 import {verifyPatientWorkspace} from "./check-patient-workspace.mjs"
@@ -231,6 +231,9 @@ try {
     await verifyRoomGrid(browser, base)
     await verifyAvailabilityRecovery(browser, base)
     await verifyAvailabilitySelectOpensCourseSession(browser, base)
+    await verifyPatientAvailabilityUsesCourseSchedule(browser, base)
+    await verifyOptionalProcedureAvailabilityUsesMandatoryGap(browser, base)
+    await verifyCourseProcedureFrequencyAvailability(browser, base)
     await verifyAppointmentWrites(browser, base)
     await verifyStaleCourseIdentityThroughAvailability(browser, base)
     await verifyLegacyPlanOnlyAvailabilityScope(browser, base)

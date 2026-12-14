@@ -6,11 +6,17 @@ export const explainUnprocessableEntityError = (context: ApiErrorContext): UserE
     if (isPlan && message.includes("protected calendar appointments")) {
         return {type: "warning", title: "Нельзя удалить пациента с активными записями", description: "Сначала перенесите или отмените его защищённые записи в календаре. После этого можно будет удалить пациента из плана."}
     }
+    if (isPlan && message.includes("additional sessions for procedures removed from the course")) {
+        return {type: "warning", title: "Процедура используется дополнительным сеансом", description: "Оставьте процедуру в курсе или сначала отмените связанные с ней дополнительные сеансы. План и календарь не изменены."}
+    }
     if (isCourseSession && message.includes("outside the patient's treatment period")) {
         return {type: "warning", title: "Дата вне периода лечения", description: "Выберите день между датами поступления и выписки пациента. Сеанс не добавлен."}
     }
     if (isCourseSession && message.includes("patient is absent on this date")) {
         return {type: "warning", title: "Пациент отсутствует в этот день", description: "Выберите другую дату или сначала измените период отсутствия."}
+    }
+    if (isCourseSession && message.includes("optional session outside mandatory gap")) {
+        return {type: "warning", title: "Дополнительная процедура вне свободного промежутка", description: "Выберите время между двумя основными сеансами этого пациента в тот же день. Сеанс не добавлен."}
     }
     if (isCourseSession && message.includes("duration must be") && message.includes("including preparation")) {
         const minutes = reason.match(/must be (\d+) minutes including preparation/i)?.[1]

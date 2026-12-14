@@ -24,10 +24,13 @@ export const AppointmentDialogFormContent = (props: AppointmentDialogFormContent
         title, setTitle, date, startTime, endDate, setEndDate, endTime, setEndTime,
         description, setDescription, room, setRoom, patientNumber, setPatientNumber, color, setColor,
         error, entryMode, selectedCourseKey, selectedProcedureId, savingCourseSession,
-        selectedCourse, selectedProcedure, availablePatientNumbers,
+        selectedCourse, selectedProcedure, availablePatientNumbers, isAdditionalSession,
         handleClose, handleSubmit, handleEntryModeChange, handleCourseChange,
         handleProcedureChange, handleDateChange, handleStartTimeChange,
     } = form
+    const selectableProcedures = isAdditionalSession && selectedCourse?.procedureIds
+        ? procedures.filter(procedure => selectedCourse.procedureIds?.includes(procedure.id))
+        : procedures
 
     return <section className="w-full min-w-0">
         <div className="mb-6 flex items-start justify-between gap-4">
@@ -69,12 +72,12 @@ export const AppointmentDialogFormContent = (props: AppointmentDialogFormContent
                         <SelectTrigger aria-label="Процедура для курса" className="h-11 w-full min-w-0 rounded-xl bg-white px-3 text-base">
                             <SelectValue className="min-w-0 truncate">{selectedProcedure?.name ?? "Выберите процедуру"}</SelectValue>
                         </SelectTrigger>
-                        <SelectContent>{procedures.map(procedure => <SelectItem key={procedure.id} value={procedure.id}>{procedure.name}{procedure.isOptional ? " · дополнительная" : ""}</SelectItem>)}</SelectContent>
+                        <SelectContent>{selectableProcedures.map(procedure => <SelectItem key={procedure.id} value={procedure.id}>{procedure.name}{procedure.isOptional ? " · дополнительная" : ""}</SelectItem>)}</SelectContent>
                     </Select>
                 </Label>
                 <p className="-mt-2 text-xs leading-relaxed text-slate-500">
-                    Сеанс будет добавлен в выбранный лечебный курс: количество назначенных сеансов увеличится на один. Запись сразу появится в расписании. Название сформируется автоматически, но его можно изменить.
-                    {selectedProcedure?.isOptional ? " Дополнительная процедура должна находиться между двумя основными сеансами в этот день." : ""}
+                    {isAdditionalSession ? "Сеанс будет добавлен отдельно к выбранному курсу, без изменения дат лечения и планового количества процедур." : "Сеанс будет добавлен в выбранный лечебный курс: количество назначенных сеансов увеличится на один. Запись сразу появится в расписании. Название сформируется автоматически, но его можно изменить."}
+                    {selectedProcedure?.isOptional ? " Процедура с пометкой «дополнительная» должна находиться между двумя основными сеансами в этот день." : ""}
                     {selectedCourse?.severity === "high" && selectedProcedure?.defaultPrerequisiteId && procedures.find(item => item.id === selectedProcedure.defaultPrerequisiteId)?.name
                         ? ` Перед процедурой необходим отдельный сеанс подготовки: ${procedures.find(item => item.id === selectedProcedure.defaultPrerequisiteId)?.name}.`
                         : ""}

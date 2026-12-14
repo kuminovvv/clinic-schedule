@@ -8,6 +8,7 @@ import {WeekGrid} from "./week-grid"
 import {WeekPatientGrid} from "./week-patient-grid"
 import {WeekRoomGrid} from "./week-room-grid"
 import {AvailabilityDialog} from "./availability-dialog"
+import {AdditionalSessionConfirmationDialog} from "./additional-session-confirmation-dialog"
 import {CalendarPrintReport} from "./calendar-print-report"
 import {roomKey} from "./availability"
 import {parseDateKey, patientFilterTabId} from "./calendar-helpers"
@@ -20,9 +21,9 @@ export const CalendarContent = (props: CalendarContentProps) => {
     const {
         selectedDate, selectedDay, viewMode, selectedRoom, appointments, patientFilterOptions,
         selectedPatientOption, selectedPatientContext,
-        assignablePatientNumbers, procedures, relaxingProcedureIds, rooms, calendarSettings, currentTime,
+        assignablePatientNumbers, procedures, proceduresLoading, proceduresError, relaxingProcedureIds, rooms, calendarSettings, currentTime,
         isWeekLoading, storageError, patientCourses, patientCoursesLoading, patientCoursesError,
-        dialog, pendingMove, clearDialogOpen, availabilitySearch, slotPreview, possibleIntervals,
+        dialog, pendingMove, clearDialogOpen, availabilitySearch, slotPreview, pendingAdditionalSession, possibleIntervals,
         previewStillAvailable, isExportingPdf, isClearingSchedule, isMovingAppointment,
     } = state
     const {
@@ -31,7 +32,7 @@ export const CalendarContent = (props: CalendarContentProps) => {
         setAvailabilitySearch, setSlotPreview, setPatientCoursesReloadVersion, setStorageError,
         setReloadVersion, openSearch, showSlot, chooseSlot, handleCreate, handleExportPdf,
         handleClearSchedule, handleSave, handleAddCourseSession, handleDelete, handleMoveAppointment,
-        confirmMoveAppointment, handleDuplicate,
+        confirmMoveAppointment, confirmAdditionalSession, cancelAdditionalSession, handleDuplicate,
     } = actions
     const router = useRouter()
     const {trackRef, panelRef, viewportRef, contentRef, panelStyle} = usePageDrivenScroll({
@@ -89,7 +90,7 @@ export const CalendarContent = (props: CalendarContentProps) => {
                     <span className="text-xs text-slate-500">Общие записи тоже учитываются.</span>
                 </div>}
                 {slotPreview && <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-5 py-3 text-sm text-emerald-900">
-                    <span className="flex-1">{slotPreview.source ? `Перенос: ${slotPreview.source.title} · ` : "Выбранное окно: "}{slotPreview.startAt.slice(0,10)} · {slotPreview.startAt.slice(11,16)}–{slotPreview.endAt.slice(11,16)} · {slotPreview.room || "Без кабинета"}. {isWeekLoading ? "Проверяем занятость…" : previewStillAvailable ? "Зелёные зоны — предварительно доступное время. Требуется проверка при сохранении." : "Окно больше не доступно или расписание не загружено."}</span>
+                    <span className="flex-1">{slotPreview.source ? `Перенос: ${slotPreview.source.title} · ` : "Выбранное окно: "}{slotPreview.startAt.slice(0,10)} · {slotPreview.startAt.slice(11,16)}–{slotPreview.endAt.slice(11,16)} · {slotPreview.room || "Без кабинета"}{slotPreview.isAdditional ? " · дополнительный сеанс вне курса" : ""}. {isWeekLoading ? "Проверяем занятость…" : previewStillAvailable ? "Зелёные зоны — предварительно доступное время. Требуется проверка при сохранении." : "Окно больше не доступно или расписание не загружено."}</span>
                     <button type="button" className="rounded-lg border border-emerald-300 px-3 py-1.5" onClick={() => {openSearch({source:slotPreview.source,room:slotPreview.room,start:new Date(slotPreview.startAt),patientNumber:slotPreview.patientNumber,courseKey:slotPreview.courseKey,courseIdentity:slotPreview.courseIdentity,planId:slotPreview.planId,planDate:slotPreview.planDate,requireExplicitCourseSelection:slotPreview.requireExplicitCourseSelection});setSlotPreview(null)}}>Другие окна</button>
                     <button type="button" disabled={!previewStillAvailable} className="rounded-lg bg-blue-600 px-3 py-1.5 font-medium text-white disabled:opacity-50" onClick={() => chooseSlot(slotPreview)}>Выбрать время</button>
                     <button type="button" aria-label="Убрать подсветку" onClick={() => setSlotPreview(null)}>×</button>
@@ -144,7 +145,8 @@ export const CalendarContent = (props: CalendarContentProps) => {
                     timeStepMinutes={calendarSettings.timeStepMinutes} workWeek={calendarSettings.workWeek}
                     initialStartAt={dialog?.initialStartAt ?? formatDateTimeLocal(currentTime ?? selectedDay)} initialEndAt={dialog?.initialEndAt}
                     initialEntryMode={dialog?.initialEntryMode}
-                    initialRoom={dialog?.initialRoom} initialPatientNumber={dialog?.initialPatientNumber} initialCourseKey={dialog?.initialCourseKey}
+                    initialIsAdditional={dialog?.initialIsAdditional}
+                    initialRoom={dialog?.initialRoom} initialProcedureId={dialog?.initialProcedureId} initialPatientNumber={dialog?.initialPatientNumber} initialCourseKey={dialog?.initialCourseKey}
                     initialCourseIdentity={dialog?.initialCourseIdentity} initialPlanId={dialog?.initialPlanId}
                     requireExplicitCourseSelection={dialog?.requireExplicitCourseSelection} anchor={dialog?.anchor}
                     onClose={() => setDialog(null)} onDelete={handleDelete} onDuplicate={handleDuplicate}
@@ -154,15 +156,18 @@ export const CalendarContent = (props: CalendarContentProps) => {
                 {pendingMove && <AppointmentMoveDialog appointment={pendingMove.appointment} startAt={pendingMove.startAt} endAt={pendingMove.endAt} pending={isMovingAppointment} onClose={() => setPendingMove(null)} onConfirm={() => void confirmMoveAppointment()}/>}
                 {availabilitySearch && <AvailabilityDialog
                     open={true} startDate={availabilitySearch.start ?? selectedDate} now={currentTime ?? new Date()} settings={calendarSettings}
-                    rooms={rooms} initialRoom={availabilitySearch.room} initialDuration={availabilitySearch.duration}
+                    rooms={rooms} procedures={procedures} proceduresLoading={proceduresLoading} proceduresError={proceduresError} patientCourses={patientCourses} patientCoursesLoading={patientCoursesLoading} patientCoursesError={patientCoursesError}
+                    onRetryPatientCourses={() => setPatientCoursesReloadVersion(version => version + 1)}
+                    initialRoom={availabilitySearch.room} initialDuration={availabilitySearch.duration}
                     initialPatientNumber={availabilitySearch.patientNumber} initialPlanId={availabilitySearch.planId}
-                    initialPlanDate={availabilitySearch.planDate} courseIdentity={availabilitySearch.courseIdentity} source={availabilitySearch.source}
+                    initialCourseKey={availabilitySearch.courseKey} initialCourseIdentity={availabilitySearch.courseIdentity}
+                    initialPlanDate={availabilitySearch.planDate} requireExplicitCourseSelection={availabilitySearch.requireExplicitCourseSelection} source={availabilitySearch.source}
                     onClose={() => setAvailabilitySearch(null)} onShowSlot={showSlot}
-                    onSelectSlot={(startAt,endAt,room,patientNumber) => {
-                        const samePatient = patientNumber === availabilitySearch.patientNumber
-                        chooseSlot({startAt,endAt,room,patientNumber,courseKey:samePatient ? availabilitySearch.courseKey : undefined,courseIdentity:samePatient ? availabilitySearch.courseIdentity : undefined,planId:samePatient ? availabilitySearch.planId : undefined,planDate:samePatient ? availabilitySearch.planDate : undefined,requireExplicitCourseSelection:samePatient && availabilitySearch.requireExplicitCourseSelection,source:availabilitySearch.source})
+                    onSelectSlot={(startAt,endAt,room,patientNumber,procedureId,patientContext) => {
+                        chooseSlot({startAt,endAt,room,procedureId,patientNumber,courseKey:patientContext?.courseKey,courseIdentity:patientContext?.courseIdentity,planId:patientContext?.planId,planDate:patientContext?.planDate,arrivalDate:patientContext?.arrivalDate,departureDate:patientContext?.departureDate,isAdditional:patientContext?.isAdditional,requireExplicitCourseSelection:patientContext?.requireExplicitCourseSelection,source:availabilitySearch.source})
                     }}
                 />}
+                <AdditionalSessionConfirmationDialog slot={pendingAdditionalSession} onCancel={cancelAdditionalSession} onConfirm={confirmAdditionalSession}/>
                 <ClearScheduleDialog open={clearDialogOpen} pending={isClearingSchedule} onClose={() => setClearDialogOpen(false)} onConfirm={() => void handleClearSchedule()}/>
             </main>
         </div>

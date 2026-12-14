@@ -4,7 +4,7 @@ import type {CalendarSettings} from "@/entities/calendar-settings"
 import {formatDateTimeLocal, getWeekDays} from "@/shared/lib/calendar-date"
 import {findAvailableSlots} from "./availability"
 import {parseDateKey} from "./calendar-helpers"
-import type {AvailabilitySearch, SlotPreview} from "./calendar-types"
+import type {AvailabilityPatientContext, AvailabilitySearch, SlotPreview} from "./calendar-types"
 import type {CalendarDialogState, PendingAppointmentMove} from "./use-calendar-actions"
 
 type UseCalendarAvailabilityProps = {
@@ -31,6 +31,7 @@ export const useCalendarAvailability = (props: UseCalendarAvailabilityProps) => 
     } = props
     const [slotPreview, setSlotPreview] = useState<SlotPreview | null>(null)
     const [availabilitySearch, setAvailabilitySearch] = useState<AvailabilitySearch | null>(null)
+    const [pendingAdditionalSession, setPendingAdditionalSession] = useState<SlotPreview | null>(null)
 
     const possibleIntervals = slotPreview && !isWeekLoading && storageError !== "read" ? getWeekDays(selectedDate).flatMap(day => {
         const durationMinutes = Math.round((new Date(slotPreview.endAt).getTime() - new Date(slotPreview.startAt).getTime()) / 60_000)
@@ -65,25 +66,29 @@ export const useCalendarAvailability = (props: UseCalendarAvailabilityProps) => 
     const previewStillAvailable = slotPreview !== null && possibleIntervals.some(interval => interval.startAt <= slotPreview.startAt && interval.endAt >= slotPreview.endAt)
 
     const openSearch = (search: AvailabilitySearch = {}) => {
+        setPendingAdditionalSession(null)
         setDialog(null)
         setSlotPreview(null)
         setAvailabilitySearch(search)
     }
-    const showSlot = (startAt: string, endAt: string, room: string, patientNumber?: number) => {
+    const showSlot = (startAt: string, endAt: string, room: string, patientNumber?: number, procedureId?: string, patientContext?: AvailabilityPatientContext) => {
         const day = parseDateKey(startAt.slice(0, 10))
         if (!day) return
-        const samePatient = patientNumber === availabilitySearch?.patientNumber
         setSlotPreview({
             startAt,
             endAt,
             room,
+            procedureId,
             source: availabilitySearch?.source,
             patientNumber,
-            courseKey: samePatient ? availabilitySearch?.courseKey : undefined,
-            courseIdentity: samePatient ? availabilitySearch?.courseIdentity : undefined,
-            planId: samePatient ? availabilitySearch?.planId : undefined,
-            planDate: samePatient ? availabilitySearch?.planDate : undefined,
-            requireExplicitCourseSelection: samePatient && availabilitySearch?.requireExplicitCourseSelection,
+            courseKey: patientContext?.courseKey,
+            courseIdentity: patientContext?.courseIdentity,
+            planId: patientContext?.planId,
+            planDate: patientContext?.planDate,
+            arrivalDate: patientContext?.arrivalDate,
+            departureDate: patientContext?.departureDate,
+            isAdditional: patientContext?.isAdditional,
+            requireExplicitCourseSelection: patientContext?.requireExplicitCourseSelection,
         })
         setSelectedDate(day)
         setSelectedDay(day)
@@ -91,12 +96,13 @@ export const useCalendarAvailability = (props: UseCalendarAvailabilityProps) => 
         setViewMode("rooms")
         setAvailabilitySearch(null)
     }
-    const chooseSlot = (slot: SlotPreview) => {
+    const openSelectedSlot = (slot: SlotPreview, isAdditional = false) => {
         const day = parseDateKey(slot.startAt.slice(0, 10))
         if (day) {
             setSelectedDate(day)
             setSelectedDay(day)
         }
+        setPendingAdditionalSession(null)
         setAvailabilitySearch(null)
         setSlotPreview(null)
         if (slot.source) {
@@ -108,14 +114,27 @@ export const useCalendarAvailability = (props: UseCalendarAvailabilityProps) => 
                 initialEndAt: slot.endAt,
                 initialEntryMode: slot.patientNumber == null ? "event" : "course-session",
                 initialRoom: slot.room,
+                initialProcedureId: slot.procedureId,
                 initialPatientNumber: slot.patientNumber,
                 initialCourseKey: slot.courseKey,
                 initialCourseIdentity: slot.courseIdentity,
                 initialPlanId: slot.planId,
+                initialIsAdditional: isAdditional,
                 requireExplicitCourseSelection: slot.requireExplicitCourseSelection,
             })
         }
     }
+    const chooseSlot = (slot: SlotPreview) => {
+        if (!slot.source && slot.isAdditional) {
+            setPendingAdditionalSession(slot)
+            return
+        }
+        openSelectedSlot(slot)
+    }
+    const confirmAdditionalSession = () => {
+        if (pendingAdditionalSession) openSelectedSlot(pendingAdditionalSession, true)
+    }
+    const cancelAdditionalSession = () => setPendingAdditionalSession(null)
 
-    return {slotPreview, setSlotPreview, availabilitySearch, setAvailabilitySearch, possibleIntervals, previewStillAvailable, openSearch, showSlot, chooseSlot}
+    return {slotPreview, setSlotPreview, availabilitySearch, setAvailabilitySearch, pendingAdditionalSession, possibleIntervals, previewStillAvailable, openSearch, showSlot, chooseSlot, confirmAdditionalSession, cancelAdditionalSession}
 }

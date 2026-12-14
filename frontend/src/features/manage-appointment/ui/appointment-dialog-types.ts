@@ -12,6 +12,12 @@ export type PatientCourseOption = {
     arrivalDate: string
     departureDate: string
     severity: string
+    procedureIds?: string[]
+    stayDays?: number
+    procedureCounts?: Record<string, number>
+    procedurePrerequisites?: Record<string, string>
+    procedurePrerequisiteOverrides?: Record<string, string | null>
+    procedurePrerequisiteAlternatives?: Record<string, string[]>
 }
 
 export type PatientCourseIdentity = {courseId: string; planId?: string; planDate?: string}
@@ -27,6 +33,7 @@ export type CourseSessionInput = {
     description: string
     color: AppointmentInput["color"]
     room: string
+    isAdditional: boolean
 }
 
 export type AppointmentDialogProps = {
@@ -44,7 +51,9 @@ export type AppointmentDialogProps = {
     initialStartAt: string
     initialEndAt?: string
     initialEntryMode?: "event" | "course-session"
+    initialIsAdditional?: boolean
     initialRoom?: string
+    initialProcedureId?: string
     initialPatientNumber?: number
     initialCourseKey?: string
     initialCourseIdentity?: PatientCourseIdentity

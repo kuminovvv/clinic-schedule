@@ -279,6 +279,7 @@ export const verifyAvailabilitySelectOpensCourseSession = async (browser, base) 
     await procedureSelect.waitFor()
     assert.match(await courseSelect.innerText(),/Пациент 1 · лечение 01\.12\.2026/,"The selected course identity must be prefilled")
     await page.waitForFunction(() => document.querySelector('[aria-label="Процедура для курса"]')?.textContent?.includes("Лечебный массаж"))
+    assert.match(await procedureSelect.innerText(),/Лечебный массаж/)
     assert.equal(await dialog.getByLabel("Начало").inputValue(),expectedStart,"The selected slot start must be preserved")
     assert.equal(await dialog.getByLabel("Окончание").inputValue(),expectedEnd,"A matching catalog procedure must preserve the selected slot duration")
     assert.equal(await dialog.getByLabel("Кабинет записи").inputValue(),expectedRoom,"The selected slot room must be prefilled")
@@ -287,6 +288,293 @@ export const verifyAvailabilitySelectOpensCourseSession = async (browser, base) 
     assert.equal(courseWrites.length,0,"Opening the prefilled course-session form must not save anything")
     assert.deepEqual(errors,[])
     console.log("PASS: choosing a patient availability slot opens the prefilled course-session form with its course, procedure, time and room")
+  } finally {
+    await page.close()
+  }
+}
+
+export const verifyPatientAvailabilityUsesCourseSchedule = async (browser, base) => {
+  const page = await browser.newPage({viewport:{width:1440,height:900},timezoneId:"Asia/Omsk"})
+  const errors = []
+  const planA = "77777777-0000-4000-8000-000000000007"
+  const planB = "88888888-0000-4000-8000-000000000008"
+  const courseA = "77777777-0000-4000-8000-000000000001"
+  const courseB = "88888888-0000-4000-8000-000000000001"
+  const courses = [
+    {planId:planA,courseId:courseA,planName:"План А",planDate:"2026-12-01",patientNumber:1,arrivalDate:"2026-12-08",departureDate:"2026-12-10",severity:"medium",procedureIds:["candidate-procedure"]},
+    {planId:planB,courseId:courseB,planName:"План Б",planDate:"2026-12-02",patientNumber:1,arrivalDate:"2026-12-08",departureDate:"2026-12-12",severity:"medium",procedureIds:["candidate-procedure"]},
+  ]
+  const appointment = (id,planId,courseId,planDate,startAt,endAt,room,procedureId="candidate-procedure") => ({
+    id,title:`Пациент 1 · ${id}`,description:"",color:"teal",status:"scheduled",generatedByPlanner:true,
+    patientNumber:1,sourcePlanDate:planDate,sourcePlanId:planId,sourceCourseId:courseId,
+    startAt,endAt,room,procedureId,
+  })
+  const appointments = [
+    appointment("busy-course-a",planA,courseA,"2026-12-01",`${navigationDay}T09:00`,`${navigationDay}T09:30`,"Занят кабинет А","other-course-procedure"),
+    appointment("busy-course-b",planB,courseB,"2026-12-02",`${navigationDay}T10:00`,`${navigationDay}T10:30`,"Занят кабинет Б","other-course-procedure"),
+  ]
+  const courseWrites = []
+  page.on("pageerror",error=>errors.push(error.message))
+  await page.route(url=>url.pathname==="/api/backend/v1/day-plans/courses",route=>route.fulfill({status:200,json:courses}))
+  await page.route(url=>url.pathname==="/api/backend/v1/procedures",route=>route.fulfill({status:200,json:[{
+    id:"candidate-procedure",name:"Массаж",durationMinutes:30,preparationMinutes:0,isRelaxing:false,isOptional:false,
+    minIntervalDays:1,defaultWeeklyCount:5,defaultSessionCount:2,room:"Кабинет поиска",
+  }]}))
+  await page.route(url=>url.pathname==="/api/backend/v1/appointments",route=>route.fulfill({status:200,json:appointments}))
+  await page.route(url=>url.pathname==="/api/backend/v1/course-sessions",async route=>{
+    const body=route.request().postDataJSON()
+    courseWrites.push(body)
+    const course=courses.find(item=>item.planId===body.planId&&item.courseId===body.courseId)
+    return route.fulfill({status:201,json:{id:"outside-course-session",...body,status:"scheduled",generatedByPlanner:true,manuallyModified:true,
+      sourcePlanDate:course?.planDate,sourcePlanId:body.planId,sourceCourseId:body.courseId,procedureId:body.procedureId,optional:false,isAdditional:body.isAdditional}})
+  })
+  await page.route(url=>url.pathname==="/api/backend/v1/patient-absences",route=>{
+    const planId = new URL(route.request().url()).searchParams.get("planId")
+    return route.fulfill({status:200,json:planId===planA ? [{planId:planA,courseId:courseA,date:"2026-12-01",patientNumber:1,from:"2026-12-09",to:"2026-12-09",reason:"illness"}] : []})
+  })
+  try {
+    await page.clock.setFixedTime(new Date("2026-12-07T00:00:00Z"))
+    const proceduresLoaded = page.waitForResponse(response=>response.url().includes("/api/backend/v1/procedures")&&response.ok())
+    await page.goto(`${base}/?date=${navigationDay}`)
+    await page.waitForResponse(response=>response.url().includes("/api/backend/v1/day-plans/courses")&&response.ok())
+    const procedureResponse = await proceduresLoaded
+    assert.equal((await procedureResponse.json())[0].room,"Кабинет поиска","The availability regression must load the room-to-procedure catalog before searching")
+    await page.getByTestId("availability-open").click()
+    const search = page.getByTestId("availability-dialog")
+    await search.waitFor()
+    await search.getByLabel("Пациент поиска").selectOption("1")
+    await search.getByText(/У пациента несколько курсов/).waitFor()
+    const courseSelect = search.getByLabel("Курс пациента для поиска")
+    assert.equal(await courseSelect.inputValue(),"","A patient number reused by multiple admissions must not silently choose one course")
+    assert.equal(await search.getByTestId("availability-candidate").count(),0,"Slots must remain hidden until the admission is identified")
+    await search.getByLabel("Кабинет поиска",{exact:true}).selectOption("room:кабинет поиска")
+
+    const firstPlanAbsencesLoaded=page.waitForResponse(response=>response.url().includes("/api/backend/v1/patient-absences")&&response.url().includes(planA)&&response.ok())
+    await courseSelect.selectOption(`${planA}:${courseA}`)
+    assert.equal(await courseSelect.inputValue(),`${planA}:${courseA}`,"The availability search must retain the selected course UUID")
+    await firstPlanAbsencesLoaded
+    await search.getByTestId("availability-candidate").first().waitFor()
+    let candidates = await search.getByTestId("availability-candidate").allInnerTexts()
+    let normalizedCandidates = candidates.map(text=>text.toLocaleLowerCase("ru"))
+    assert.ok(normalizedCandidates.some(text=>text.includes("8 дек.")&&text.includes("10:00–10:30")),`A different admission with the same patient number must not block this course's free time: ${JSON.stringify(candidates)}`)
+    assert.ok(normalizedCandidates.every(text=>!text.includes("9 дек.")),"An absence must remove every slot on the absent day")
+    assert.ok(normalizedCandidates.some(text=>text.includes("11 дек.")&&text.includes("вне курса")),"A free slot after the selected course must remain visible and be marked as additional")
+    await search.getByRole("button",{name:"Показать ещё"}).click()
+    candidates = await search.getByTestId("availability-candidate").allInnerTexts()
+    normalizedCandidates = candidates.map(text=>text.toLocaleLowerCase("ru"))
+    assert.ok(normalizedCandidates.some(text=>text.includes("14 дек.")&&text.includes("вне курса")),"Further out-of-period slots must remain visible and marked")
+    const firstCourseDayCandidates = normalizedCandidates.filter(text=>text.includes("8 дек."))
+    assert.match(firstCourseDayCandidates[0] ?? "",/09:30–10:00/,"The selected course's own 09:00 appointment must block that time in every room")
+
+    const secondPlanAbsencesLoaded=page.waitForResponse(response=>response.url().includes("/api/backend/v1/patient-absences")&&response.url().includes(planB)&&response.ok())
+    await courseSelect.selectOption(`${planB}:${courseB}`)
+    await secondPlanAbsencesLoaded
+    await search.getByTestId("availability-candidate").first().waitFor()
+    candidates = await search.getByTestId("availability-candidate").allInnerTexts()
+    normalizedCandidates = candidates.map(text=>text.toLocaleLowerCase("ru"))
+    assert.ok(normalizedCandidates.some(text=>text.includes("8 дек.")&&text.includes("09:00–09:30")),"The other admission must retain its own independent availability")
+    assert.ok(!normalizedCandidates.some(text=>text.includes("8 дек.")&&text.includes("10:00–10:30")),"The selected course's own appointment must be excluded")
+    assert.ok(normalizedCandidates.some(text=>text.includes("9 дек.")),"An absence belonging to another admission must not block this course")
+    await search.getByRole("button",{name:"Показать ещё"}).click()
+    candidates = await search.getByTestId("availability-candidate").allInnerTexts()
+    normalizedCandidates = candidates.map(text=>text.toLocaleLowerCase("ru"))
+    assert.ok(normalizedCandidates.some(text=>text.includes("14 дек.")&&text.includes("вне курса")),"A slot after the second course must be visible but marked as additional")
+
+    const restoredPlanAbsencesLoaded=page.waitForResponse(response=>response.url().includes("/api/backend/v1/patient-absences")&&response.url().includes(planA)&&response.ok())
+    await courseSelect.selectOption(`${planA}:${courseA}`)
+    await restoredPlanAbsencesLoaded
+    const slot = search.getByTestId("availability-candidate").filter({hasText:"10:00–10:30"}).first()
+    await slot.waitFor()
+    await slot.click()
+    await search.getByTestId("availability-slot").click()
+    assert.equal(await page.getByTestId("additional-session-confirmation").count(),0,"An in-period slot must not ask for additional-session confirmation")
+    const dialog = page.getByRole("dialog",{name:"Новая запись"})
+    await dialog.waitFor()
+    assert.match(await dialog.getByLabel("Курс пациента").innerText(),/08\.12\.2026 — 10\.12\.2026/,"The chosen slot must retain the exact course selected in availability search")
+    assert.match(await dialog.getByLabel("Процедура для курса").innerText(),/Массаж/)
+    assert.equal(await dialog.getByLabel("Начало").inputValue(),"10:00")
+    assert.equal(await dialog.getByLabel("Окончание").inputValue(),"10:30")
+    await dialog.getByRole("button",{name:"Закрыть окно"}).click()
+
+    await page.getByTestId("availability-open").click()
+    const additionalSearch = page.getByTestId("availability-dialog")
+    await additionalSearch.waitFor()
+    await additionalSearch.getByLabel("Пациент поиска").selectOption("1")
+    const additionalCourseSelect = additionalSearch.getByLabel("Курс пациента для поиска")
+    const additionalPlanAbsencesLoaded=page.waitForResponse(response=>response.url().includes("/api/backend/v1/patient-absences")&&response.url().includes(planA)&&response.ok())
+    await additionalCourseSelect.selectOption(`${planA}:${courseA}`)
+    await additionalPlanAbsencesLoaded
+    await additionalSearch.getByLabel("Кабинет поиска",{exact:true}).selectOption("room:кабинет поиска")
+    const outsideSlot = additionalSearch.getByTestId("availability-candidate").filter({hasText:"11 дек."}).first()
+    await outsideSlot.waitFor()
+    await outsideSlot.click()
+    await additionalSearch.getByTestId("availability-slot").click()
+    const confirmation = page.getByTestId("additional-session-confirmation")
+    await confirmation.waitFor()
+    assert.match(await confirmation.innerText(),/Добавить этот сеанс как дополнительный/)
+    assert.match(await confirmation.innerText(),/Даты лечения и плановые назначения не изменятся/)
+    await confirmation.getByRole("button",{name:"Отмена"}).click()
+    await confirmation.waitFor({state:"detached"})
+    assert.equal(await additionalSearch.isVisible(),true,"Cancelling the warning must leave availability search open")
+    assert.equal(courseWrites.length,0,"Cancelling must not create a course session")
+
+    await outsideSlot.click()
+    await additionalSearch.getByTestId("availability-slot").click()
+    await confirmation.waitFor()
+    await confirmation.getByTestId("additional-session-confirm").click()
+    const additionalDialog = page.getByRole("dialog",{name:"Новая запись"})
+    await additionalDialog.waitFor()
+    assert.match(await additionalDialog.innerText(),/без изменения дат лечения и планового количества процедур/)
+    assert.match(await additionalDialog.getByLabel("Дата записи").innerText(),/11\.12\.2026/,"The additional appointment form must keep the selected out-of-period date")
+    const saveResponse = page.waitForResponse(response=>response.url().includes("/api/backend/v1/course-sessions")&&response.status()===201)
+    await additionalDialog.getByRole("button",{name:"Добавить сеанс в курс"}).click()
+    await saveResponse
+    assert.equal(courseWrites.length,1)
+    assert.equal(courseWrites[0].isAdditional,true,"The confirmed out-of-period slot must be sent as an additional course session")
+    assert.equal(courseWrites[0].planId,planA)
+    assert.equal(courseWrites[0].courseId,courseA)
+    assert.equal(courseWrites[0].startAt.slice(0,10),"2026-12-11")
+    assert.deepEqual(errors,[])
+    console.log("PASS: patient availability uses the selected course, keeps out-of-period slots marked, confirms additional sessions and preserves course identity")
+  } finally {
+    await page.close()
+  }
+}
+
+export const verifyOptionalProcedureAvailabilityUsesMandatoryGap = async (browser, base) => {
+  const page = await browser.newPage({viewport:{width:1440,height:900},timezoneId:"Asia/Omsk"})
+  const errors = []
+  const planId = "99999999-0000-4000-8000-000000000009"
+  const courseId = "99999999-0000-4000-8000-000000000001"
+  const course = {
+    planId,courseId,planName:"План дополнительной процедуры",planDate:"2026-12-01",patientNumber:77,
+    arrivalDate:navigationDay,departureDate:"2026-12-18",severity:"medium",procedureIds:["mandatory-anchor","optional-gap-procedure"],
+  }
+  const appointment = (id,startAt,endAt,procedureId,room,optional=false) => ({
+    id,title:`Пациент 77 · ${id}`,description:"",color:"teal",status:"scheduled",generatedByPlanner:true,manuallyModified:false,
+    patientNumber:77,sourcePlanDate:course.planDate,sourcePlanId:planId,sourceCourseId:courseId,
+    procedureId,room,optional,startAt,endAt,
+  })
+  const appointments = [
+    appointment("mandatory-before",`${navigationDay}T09:00`,`${navigationDay}T09:30`,"mandatory-anchor","Кабинет основной"),
+    appointment("mandatory-after",`${navigationDay}T10:30`,`${navigationDay}T11:00`,"mandatory-anchor","Кабинет основной"),
+  ]
+  const writes = []
+  page.on("pageerror",error=>errors.push(error.message))
+  await page.route(url=>url.pathname==="/api/backend/v1/day-plans/courses",route=>route.fulfill({status:200,json:[course]}))
+  await page.route(url=>url.pathname==="/api/backend/v1/procedures",route=>route.fulfill({status:200,json:[
+    {id:"mandatory-anchor",name:"Основная процедура",durationMinutes:30,preparationMinutes:0,isRelaxing:false,isOptional:false,minIntervalDays:1,defaultWeeklyCount:7,defaultSessionCount:1,room:"Кабинет основной"},
+    {id:"optional-gap-procedure",name:"Галакомера",durationMinutes:30,preparationMinutes:0,isRelaxing:false,isOptional:true,minIntervalDays:1,defaultWeeklyCount:7,defaultSessionCount:1,room:"Кабинет дополнительный"},
+  ]}))
+  await page.route(url=>url.pathname==="/api/backend/v1/appointments",route=>route.fulfill({status:200,json:appointments}))
+  await page.route(url=>url.pathname==="/api/backend/v1/patient-absences",route=>route.fulfill({status:200,json:[]}))
+  await page.route(url=>url.pathname==="/api/backend/v1/course-sessions",async route=>{
+    const body=route.request().postDataJSON()
+    writes.push(body)
+    return route.fulfill({status:201,json:{id:"optional-gap-session",...body,status:"scheduled",generatedByPlanner:true,manuallyModified:true,
+      sourcePlanDate:course.planDate,sourcePlanId:planId,sourceCourseId:courseId,procedureId:body.procedureId,optional:true}})
+  })
+  try {
+    await page.clock.setFixedTime(new Date("2026-12-07T00:00:00Z"))
+    await page.goto(`${base}/?date=${navigationDay}`)
+    await page.waitForResponse(response=>response.url().includes("/api/backend/v1/day-plans/courses")&&response.ok())
+    await page.getByTestId("availability-open").click()
+    const search=page.getByTestId("availability-dialog")
+    await search.waitFor()
+    const absencesLoaded=page.waitForResponse(response=>response.url().includes("/api/backend/v1/patient-absences")&&response.ok())
+    await search.getByLabel("Пациент поиска").selectOption("77")
+    await absencesLoaded
+    assert.equal(await search.getByLabel("Курс пациента для поиска").inputValue(),`${planId}:${courseId}`)
+    await search.getByLabel("Кабинет поиска",{exact:true}).selectOption("room:кабинет дополнительный")
+    const candidates=search.getByTestId("availability-candidate")
+    await candidates.first().waitFor()
+    const candidateTexts=await candidates.allInnerTexts()
+    assert.ok(candidateTexts.some(text=>text.includes("09:30–10:00")),"An optional procedure may use the gap between the two mandatory sessions")
+    assert.ok(candidateTexts.some(text=>text.includes("10:00–10:30")),"A second interval ending when the following mandatory session starts remains valid")
+    assert.ok(candidateTexts.every(text=>!text.includes("11:30–12:00")),"The search must not offer a free slot that has no following mandatory session")
+    const validSlot=candidates.filter({hasText:"09:30–10:00"}).first()
+    await validSlot.click()
+    await search.getByTestId("availability-slot").click()
+    const dialog=page.getByRole("dialog",{name:"Новая запись"})
+    await dialog.waitFor()
+    assert.match(await dialog.getByLabel("Процедура для курса").innerText(),/Галакомера/)
+    assert.match(await dialog.innerText(),/Процедура с пометкой «дополнительная» должна находиться между двумя основными сеансами в этот день/)
+    assert.equal(await dialog.getByLabel("Начало").inputValue(),"09:30")
+    assert.equal(await dialog.getByLabel("Окончание").inputValue(),"10:00")
+    const saved=page.waitForResponse(response=>response.url().includes("/api/backend/v1/course-sessions")&&response.status()===201)
+    await dialog.getByRole("button",{name:"Добавить сеанс в курс"}).click()
+    await saved
+    assert.equal(writes.length,1)
+    assert.equal(writes[0].procedureId,"optional-gap-procedure")
+    assert.equal(writes[0].isAdditional,false)
+    assert.equal(writes[0].startAt,`${navigationDay}T09:30`)
+    assert.deepEqual(errors,[])
+    console.log("PASS: optional procedure availability offers only gaps between mandatory sessions and saves a valid selection")
+  } finally {
+    await page.close()
+  }
+}
+
+export const verifyCourseProcedureFrequencyAvailability = async (browser, base) => {
+  const page = await browser.newPage({viewport:{width:1440,height:900},timezoneId:"Asia/Omsk"})
+  const errors = []
+  const planA = "91919191-0000-4000-8000-000000000001"
+  const planB = "92929292-0000-4000-8000-000000000002"
+  const courseA = "91919191-0000-4000-8000-000000000011"
+  const courseB = "92929292-0000-4000-8000-000000000022"
+  const courses = [
+    {planId:planA,courseId:courseA,planName:"План А",planDate:"2026-12-01",patientNumber:88,arrivalDate:"2026-12-08",departureDate:"2026-12-22",severity:"medium",procedureIds:["bak","massage"],stayDays:15,procedureCounts:{bak:1,massage:0}},
+    {planId:planB,courseId:courseB,planName:"План Б",planDate:"2026-12-02",patientNumber:88,arrivalDate:"2026-12-08",departureDate:"2026-12-22",severity:"medium",procedureIds:["bak"],stayDays:15,procedureCounts:{bak:1}},
+  ]
+  const makeAppointment = (id,planId,courseId,room,hour) => ({
+    id,title:`Пациент 88 · БАК`,description:"",color:"teal",status:"scheduled",generatedByPlanner:true,
+    patientNumber:88,sourcePlanDate:planId===planA?"2026-12-01":"2026-12-02",sourcePlanId:planId,sourceCourseId:courseId,
+    procedureId:"bak",room,optional:false,startAt:`${navigationDay}T${hour}:00`,endAt:`${navigationDay}T${String(Number(hour)+0).padStart(2,"0")}:30`,
+  })
+  const existingA = makeAppointment("course-a-bak",planA,courseA,"Тест: БАК","09")
+  const existingB = makeAppointment("course-b-bak",planB,courseB,"Кабинет другого курса","10")
+  const appointments = [existingA,existingB]
+  page.on("pageerror",error=>errors.push(error.message))
+  await page.route(url=>url.pathname==="/api/backend/v1/day-plans/courses",route=>route.fulfill({status:200,json:courses}))
+  await page.route(url=>url.pathname==="/api/backend/v1/procedures",route=>route.fulfill({status:200,json:[
+    {id:"bak",name:"БАК",durationMinutes:30,preparationMinutes:0,isRelaxing:false,isOptional:false,minIntervalDays:1,defaultWeeklyCount:1,defaultSessionCount:1,room:"Тест: БАК"},
+    {id:"massage",name:"Массаж",durationMinutes:30,preparationMinutes:0,isRelaxing:false,isOptional:false,minIntervalDays:1,defaultWeeklyCount:7,defaultSessionCount:1,room:"Тест: Массаж"},
+  ]}))
+  await page.route(url=>url.pathname==="/api/backend/v1/appointments",route=>{
+    const url = new URL(route.request().url())
+    if (url.searchParams.has("courseId")) {
+      const courseAppointments = url.searchParams.get("courseId")===courseA ? [existingA] : [existingB]
+      return route.fulfill({status:200,json:courseAppointments})
+    }
+    return route.fulfill({status:200,json:appointments})
+  })
+  await page.route(url=>url.pathname==="/api/backend/v1/patient-absences",route=>route.fulfill({status:200,json:[]}))
+  try {
+    await page.clock.setFixedTime(new Date("2026-12-07T00:00:00Z"))
+    await page.goto(`${base}/?date=${navigationDay}`)
+    await page.waitForResponse(response=>response.url().includes("/api/backend/v1/day-plans/courses")&&response.ok())
+    await page.getByTestId("availability-open").click()
+    const search=page.getByTestId("availability-dialog")
+    await search.waitFor()
+    await search.getByLabel("Пациент поиска").selectOption("88")
+    const courseSelect=search.getByLabel("Курс пациента для поиска")
+    const absencesLoaded=page.waitForResponse(response=>response.url().includes("/api/backend/v1/patient-absences")&&response.url().includes(planA)&&response.ok())
+    await courseSelect.selectOption(`${planA}:${courseA}`)
+    await absencesLoaded
+    await page.waitForResponse(response=>response.url().includes(`/api/backend/v1/appointments?planId=${planA}`)&&response.url().includes(`courseId=${courseA}`)&&response.ok())
+    await search.getByLabel("Кабинет поиска",{exact:true}).selectOption("room:тест: бак")
+    await search.getByTestId("availability-candidate").first().waitFor()
+    let candidates=await search.getByTestId("availability-candidate").allInnerTexts()
+    const normalizedCandidates=candidates.map(text=>text.toLocaleLowerCase("ru"))
+    assert.ok(normalizedCandidates.every(text=>!/(?:^|[\s,])8 дек\./.test(text)),`A procedure already booked for the selected patient and course must not be offered again on the same date: ${JSON.stringify(candidates)}`)
+    assert.ok(normalizedCandidates.every(text=>!/(?:^|[\s,])14 дек\./.test(text)),"The rolling seven-day frequency limit must hide dates still blocked by the existing session")
+    assert.ok(normalizedCandidates.some(text=>/(?:^|[\s,])15 дек\./.test(text)),`A date outside the blocked rolling week must remain available: ${JSON.stringify(candidates)}`)
+
+    await search.getByLabel("Кабинет поиска",{exact:true}).selectOption("room:тест: массаж")
+    candidates=await search.getByTestId("availability-candidate").allInnerTexts()
+    assert.ok(candidates.some(text=>/(?:^|[\s,])8 дек\./.test(text.toLocaleLowerCase("ru"))),"The same patient may still receive a different procedure on that date when no other rule blocks it")
+    assert.deepEqual(errors,[])
+    console.log("PASS: course availability respects per-procedure daily spacing and rolling weekly frequency without mixing another admission")
   } finally {
     await page.close()
   }
@@ -556,6 +844,11 @@ export const verifyStaleCourseIdentityThroughAvailability = async (browser, base
     const patientSelect = search.getByLabel("Пациент поиска")
     await patientSelect.waitFor()
     assert.equal(await patientSelect.inputValue(),"3","Room-grid free-slot search must retain the selected patient")
+    await search.getByText(/Выбранный курс больше не активен/).waitFor()
+    assert.equal(await search.getByTestId("availability-candidate").count(),0,"A stale course identity must not silently fall back to another admission")
+    const availabilityCourse = search.getByLabel("Курс пациента для поиска")
+    assert.equal(await availabilityCourse.inputValue(),"","A replacement course must require an explicit choice")
+    await availabilityCourse.selectOption(`${navigationPlanId}:${alternativeCourseId}`)
     await search.getByTestId("availability-candidate").first().waitFor()
     const candidate = search.getByTestId("availability-candidate").first()
     const candidateInterval = (await candidate.locator("span").nth(1).innerText()).split("–")
@@ -565,18 +858,12 @@ export const verifyStaleCourseIdentityThroughAvailability = async (browser, base
     await dialog.waitFor()
     const courseSelect = dialog.getByRole("combobox",{name:"Курс пациента"})
     await courseSelect.waitFor()
-    await dialog.getByText(/Выбранный курс больше недоступен/).waitFor()
     await dialog.getByRole("combobox",{name:"Процедура для курса"}).waitFor()
     assert.equal(await dialog.getByLabel("Начало").inputValue(),candidateInterval[0],"Selecting an availability slot must preserve its start time")
     assert.equal(await dialog.getByLabel("Окончание").inputValue(),candidateInterval[1],"Selecting an availability slot must preserve its end time")
-    assert.match(await courseSelect.innerText(),/Выберите пациента и курс/)
-    assert.doesNotMatch(await courseSelect.innerText(),/курс 33333333/)
-    await courseSelect.click()
-    await page.getByRole("option",{name:/Пациент 3 · лечение 08\.12\.2026/}).click()
     assert.match(await courseSelect.innerText(),/Пациент 3 · лечение 08\.12\.2026/)
     const procedureSelect = dialog.getByRole("combobox",{name:"Процедура для курса"})
-    await procedureSelect.click()
-    await page.getByRole("option",{name:"Лечебный массаж",exact:true}).click()
+    assert.match(await procedureSelect.innerText(),/Лечебный массаж/)
     const startTime = await dialog.getByLabel("Начало").inputValue()
     const endTime = await dialog.getByLabel("Окончание").inputValue()
     const [hours,minutes] = startTime.split(":").map(Number)
@@ -584,16 +871,8 @@ export const verifyStaleCourseIdentityThroughAvailability = async (browser, base
     assert.equal(endTime,`${String(Math.floor(expectedEnd/60)).padStart(2,"0")}:${String(expectedEnd%60).padStart(2,"0")}`,"Explicitly selecting a course must apply its procedure duration")
     assert.equal(courseWrites.length,0,"A stale course identity must never auto-adopt a replacement course in the same plan")
     await dialog.getByRole("button",{name:"Закрыть окно"}).click()
-    await page.getByTestId("availability-open").click()
-    const broadSearch = page.getByTestId("availability-dialog")
-    assert.equal(await broadSearch.getByLabel("Пациент поиска").inputValue(),"3")
-    await broadSearch.getByTestId("availability-candidate").first().waitFor()
-    const candidateTexts = await broadSearch.getByTestId("availability-candidate").allInnerTexts()
-    const sameDayCandidates = candidateTexts.filter(text=>text.includes("8 дек."))
-    assert.ok(sameDayCandidates.every(text=>!/\b09:00\s*[–-]/.test(text)),"Same-course appointment must block patient overlap in every room on the appointment date")
-    assert.ok(candidateTexts.some(text=>!text.includes("8 дек.")&&/\b09:00\s*[–-]/.test(text)),"Same-course appointment must not block the same time on unrelated dates")
     assert.deepEqual(errors,[])
-    console.log("PASS: room-grid search retains patient/course identity; stale course is fail-closed and same-course overlap is excluded")
+    console.log("PASS: room-grid search retains patient identity; stale course is blocked until an active course is explicitly selected")
   } finally {
     await page.close()
   }

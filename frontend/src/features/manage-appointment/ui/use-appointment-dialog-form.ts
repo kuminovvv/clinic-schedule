@@ -4,14 +4,15 @@ import {BackendRequestError} from "@/shared/api/backend-client"
 import {explainApiError} from "@/shared/api/error-messages"
 import {courseOptionKey, courseTitle, endAfterProcedure, getDefaultEndAt} from "./appointment-dialog-helpers"
 import {validateAppointmentDialog} from "./appointment-dialog-validation"
+import {isConfirmedAdditionalCourse, isOutsideCoursePeriod} from "./appointment-dialog-course-session"
 import type {AppointmentDialogProps, PatientCourseOption} from "./appointment-dialog-types"
 
 export const useAppointmentDialogForm = (props: AppointmentDialogProps) => {
     const {
         open, appointment, copyFrom, appointments, procedures, patientCourses,
         patientNumbers, timeStepMinutes, workWeek, initialStartAt, initialEndAt,
-        initialEntryMode = "event",
-        initialRoom, initialPatientNumber, initialCourseKey, initialCourseIdentity,
+        initialEntryMode = "event", initialIsAdditional = false,
+        initialRoom, initialProcedureId, initialPatientNumber, initialCourseKey, initialCourseIdentity,
         initialPlanId, requireExplicitCourseSelection = false, onClose, onSave,
         onAddCourseSession, patientCoursesLoading = false, patientCoursesError = false,
     } = props
@@ -31,15 +32,15 @@ export const useAppointmentDialogForm = (props: AppointmentDialogProps) => {
     const [selectedCourseKey, setSelectedCourseKey] = useState("")
     const [selectedProcedureId, setSelectedProcedureId] = useState("")
     const [savingCourseSession, setSavingCourseSession] = useState(false)
-    const [previousSource, setPreviousSource] = useState({appointment, copyFrom, initialCourseKey, initialCourseIdentity, initialPlanId, requireExplicitCourseSelection, initialEndAt, initialEntryMode, initialPatientNumber, initialStartAt, initialRoom, open, timeStepMinutes})
+    const [previousSource, setPreviousSource] = useState({appointment, copyFrom, initialCourseKey, initialCourseIdentity, initialPlanId, initialProcedureId, requireExplicitCourseSelection, initialEndAt, initialEntryMode, initialIsAdditional, initialPatientNumber, initialStartAt, initialRoom, open, timeStepMinutes})
 
     if (previousSource.appointment !== appointment || previousSource.copyFrom !== copyFrom || previousSource.initialEndAt !== initialEndAt ||
         previousSource.initialPatientNumber !== initialPatientNumber || previousSource.initialStartAt !== initialStartAt || previousSource.open !== open ||
-        previousSource.timeStepMinutes !== timeStepMinutes || previousSource.initialRoom !== initialRoom || previousSource.initialCourseKey !== initialCourseKey ||
-        previousSource.initialPlanId !== initialPlanId || previousSource.initialEntryMode !== initialEntryMode || previousSource.requireExplicitCourseSelection !== requireExplicitCourseSelection ||
+        previousSource.timeStepMinutes !== timeStepMinutes || previousSource.initialRoom !== initialRoom || previousSource.initialProcedureId !== initialProcedureId || previousSource.initialCourseKey !== initialCourseKey ||
+        previousSource.initialPlanId !== initialPlanId || previousSource.initialEntryMode !== initialEntryMode || previousSource.initialIsAdditional !== initialIsAdditional || previousSource.requireExplicitCourseSelection !== requireExplicitCourseSelection ||
         previousSource.initialCourseIdentity?.courseId !== initialCourseIdentity?.courseId || previousSource.initialCourseIdentity?.planId !== initialCourseIdentity?.planId ||
         previousSource.initialCourseIdentity?.planDate !== initialCourseIdentity?.planDate) {
-        setPreviousSource({appointment, copyFrom, initialCourseKey, initialCourseIdentity, initialPlanId, requireExplicitCourseSelection, initialEndAt, initialEntryMode, initialPatientNumber, initialStartAt, initialRoom, open, timeStepMinutes})
+        setPreviousSource({appointment, copyFrom, initialCourseKey, initialCourseIdentity, initialPlanId, initialProcedureId, requireExplicitCourseSelection, initialEndAt, initialEntryMode, initialIsAdditional, initialPatientNumber, initialStartAt, initialRoom, open, timeStepMinutes})
         if (open) {
             setTitle(template?.title ?? "")
             setDate(appointment?.startAt.slice(0, 10) ?? initialStartAt.slice(0, 10))
@@ -94,15 +95,27 @@ export const useAppointmentDialogForm = (props: AppointmentDialogProps) => {
     const hasManualCourseSelection = Boolean(selectedCourseKey && selectedCourseKey !== (initialCourseKey ?? ""))
     const effectiveSelectedCourseKey = hasManualCourseSelection ? selectedCourseKey : initialCourseSelectionKey || selectedCourseKey
     const selectedCourse = patientCourses.find(course => courseOptionKey(course) === effectiveSelectedCourseKey)
+    const allowAdditionalOutsideCourse = isConfirmedAdditionalCourse(initialIsAdditional, initialCourseIdentity, selectedCourse)
+    const isAdditionalSession = allowAdditionalOutsideCourse && isOutsideCoursePeriod(date, selectedCourse)
     const normalizeRoom = (value: string | undefined) => value?.trim().toLocaleLowerCase("ru") ?? ""
-    const matchingInitialProcedures = procedures.filter(procedure =>
-        procedure.durationMinutes + procedure.preparationMinutes === initialDurationMinutes &&
-        (!procedure.room || normalizeRoom(procedure.room) === normalizeRoom(initialRoom)),
-    )
-    const initialProcedureId = initialEntryMode === "course-session" && matchingInitialProcedures.length === 1
+    const durationMatches = procedures.filter(procedure => procedure.durationMinutes + procedure.preparationMinutes === initialDurationMinutes)
+    const initialRoomKey = normalizeRoom(initialRoom)
+    const exactRoomMatches = initialRoomKey
+        ? durationMatches.filter(procedure => normalizeRoom(procedure.room) === initialRoomKey)
+        : []
+    const matchingInitialProcedures = exactRoomMatches.length
+        ? exactRoomMatches
+        : durationMatches.filter(procedure => !normalizeRoom(procedure.room))
+    const inferredInitialProcedureId = matchingInitialProcedures.length === 1
         ? matchingInitialProcedures[0].id
         : ""
-    const effectiveSelectedProcedureId = selectedProcedureId || initialProcedureId
+    const explicitInitialProcedureId = initialProcedureId && procedures.some(procedure => procedure.id === initialProcedureId)
+        ? initialProcedureId
+        : ""
+    const resolvedInitialProcedureId = initialEntryMode === "course-session"
+        ? initialProcedureId ? explicitInitialProcedureId : inferredInitialProcedureId
+        : ""
+    const effectiveSelectedProcedureId = selectedProcedureId || resolvedInitialProcedureId
     const selectedProcedure = procedures.find(procedure => procedure.id === effectiveSelectedProcedureId)
     const effectivePatientNumber = entryMode === "course-session" ? selectedCourse?.patientNumber : patientNumber
     const effectiveTitle = title || (entryMode === "course-session" && selectedCourse && selectedProcedure ? courseTitle(selectedCourse, selectedProcedure) : "")
@@ -114,7 +127,7 @@ export const useAppointmentDialogForm = (props: AppointmentDialogProps) => {
     const applyProcedureDefaults = (course: PatientCourseOption, procedure: (typeof procedures)[number]) => {
         setTitle(courseTitle(course, procedure))
         setDescription(`Дополнительный сеанс · ${procedure.durationMinutes} мин${procedure.preparationMinutes ? ` + ${procedure.preparationMinutes} мин подготовка` : ""}`)
-        setRoom(procedure.room ?? room)
+        setRoom(procedure.room?.trim() ? procedure.room : room)
         setColor("teal")
         const end = endAfterProcedure(date, startTime, procedure)
         setEndDate(end.slice(0, 10))
@@ -171,8 +184,10 @@ export const useAppointmentDialogForm = (props: AppointmentDialogProps) => {
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
         const validationError = validateAppointmentDialog({
-            entryMode, selectedCourse, selectedProcedure, date, startTime, endDate, endTime,
+            entryMode, selectedCourse, selectedProcedure, procedures, date, startTime, endDate, endTime,
             title: effectiveTitle, room, effectivePatientNumber, appointment, template, appointments, workWeek, timeStepMinutes,
+            allowAdditionalOutsideCourse, additionalProcedureAllowed: selectedCourse?.procedureIds === undefined || selectedCourse.procedureIds.includes(selectedProcedure?.id ?? ""),
+            isAdditional: isAdditionalSession,
         })
         if (validationError) {
             setError(validationError)
@@ -193,6 +208,7 @@ export const useAppointmentDialogForm = (props: AppointmentDialogProps) => {
                     description: effectiveDescription.trim(),
                     color,
                     room: room.trim(),
+                    isAdditional: isAdditionalSession,
                 })
                 setSavingCourseSession(false)
                 onClose()
@@ -225,7 +241,7 @@ export const useAppointmentDialogForm = (props: AppointmentDialogProps) => {
         title: effectiveTitle, setTitle, date, startTime, endDate, setEndDate, endTime, setEndTime,
         description: effectiveDescription, setDescription, room, setRoom, patientNumber, setPatientNumber, color, setColor,
         error: displayedError, entryMode, selectedCourseKey: effectiveSelectedCourseKey, selectedProcedureId: effectiveSelectedProcedureId, savingCourseSession,
-        selectedCourse, selectedProcedure, availablePatientNumbers,
+        selectedCourse, selectedProcedure, availablePatientNumbers, isAdditionalSession,
         handleClose, handleSubmit, handleEntryModeChange, handleCourseChange,
         handleProcedureChange, handleDateChange, handleStartTimeChange,
     }
