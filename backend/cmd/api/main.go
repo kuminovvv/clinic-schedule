@@ -103,8 +103,11 @@ type scheduleRequest struct {
 }
 
 type scheduleResponse struct {
+	applyRejection         string                 // Server-side only; rejected previews cannot be applied.
 	Operation              string                 `json:"operation,omitempty"`
 	SnapshotToken          string                 `json:"snapshotToken,omitempty"`
+	OptimizerMode          string                 `json:"optimizerMode,omitempty"`
+	OptimizerOutcome       string                 `json:"optimizerOutcome,omitempty"`
 	AddedCount             int                    `json:"addedCount"`
 	PreservedCount         int                    `json:"preservedCount"`
 	RemovedCount           int                    `json:"removedCount"`
@@ -186,9 +189,11 @@ type server struct {
 	db *pgxpool.Pool
 	// An explicit server-side opt-in, used only by read-only preview.
 	// Request parameters cannot select the experimental optimizer.
-	previewOptimizer coursePreviewOptimizer
-	previewOnly      bool
-	shadowGuard      *shadowAccessGuard
+	previewOptimizer    coursePreviewOptimizer
+	previewOnly         bool
+	shadowGuard         *shadowAccessGuard
+	productionOptimizer coursePreviewOptimizer
+	schedulePreviews    schedulePreviewCache
 }
 
 func configuredPreviewOnlyServer(mode string, optimizer coursePreviewOptimizer) (bool, error) {
@@ -226,6 +231,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	productionOptimizer, err := configuredProductionScheduleOptimizer(os.Getenv("CLINIC_SCHEDULE_OPTIMIZER"), previewOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if productionOptimizer != nil {
+		if err := verifyProductionHybridRuntime(context.Background()); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("schedule optimizer mode=adaptive-cp-sat")
+	} else if !previewOnly {
+		log.Print("schedule optimizer mode=fast")
+	}
 	var shadowGuard *shadowAccessGuard
 	if previewOnly {
 		shadowGuard, err = loadShadowAccessGuard(os.Getenv("CLINIC_SHADOW_AUTH_FILE"))
@@ -254,7 +271,7 @@ func main() {
 		}
 	}
 
-	api := &server{db: db, previewOptimizer: previewOptimizer, previewOnly: previewOnly, shadowGuard: shadowGuard}
+	api := &server{db: db, previewOptimizer: previewOptimizer, previewOnly: previewOnly, shadowGuard: shadowGuard, productionOptimizer: productionOptimizer}
 	mux := api.routes()
 	var handler http.Handler = mux
 	if previewOnly {
@@ -2092,9 +2109,18 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 		writeError(w, 500, "could not build schedule preview snapshot")
 		return
 	}
-	if !input.Preview && input.SnapshotToken != snapshotToken {
-		writeError(w, http.StatusConflict, "schedule changed after preview; review a fresh preview before applying")
-		return
+	var cachedResult *scheduleResponse
+	if !input.Preview {
+		confirmed, ok := s.schedulePreviews.lookup(input.SnapshotToken, snapshotToken)
+		if !ok {
+			writeError(w, http.StatusConflict, "schedule changed after preview; review a fresh preview before applying")
+			return
+		}
+		if confirmed.SelectionRequired {
+			writeError(w, http.StatusConflict, confirmed.applyRejection)
+			return
+		}
+		cachedResult = &confirmed
 	}
 	if !input.Preview && operation == "replace" && len(removedAppointments) > 0 {
 		removedIDsForDelete := make([]string, 0, len(removedAppointments))
@@ -2182,7 +2208,8 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 			}
 			selectionResult = manualSelectionRequiredResponse(selectionResult, snapshotToken, preservedAppointments, removedAppointments,
 				selectableAppointments, selectedAppointmentIDs, optionalRequested, err)
-			writeJSON(w, http.StatusOK, selectionResult)
+			selectionResult.applyRejection = "protected session conflicts with current course assignments: " + err.Error()
+			s.writeSchedulePreview(w, snapshotToken, selectionResult)
 			return
 		}
 		writeError(w, http.StatusConflict, "protected session conflicts with current course assignments: "+err.Error())
@@ -2396,63 +2423,83 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 			protectedRequired = append(protectedRequired, a)
 		}
 	}
-	mandatoryOccupied := withoutCourseAppointments(occupied, protectedExtras)
+	mandatoryOccupied := occupied
+	if operation == "replace" {
+		mandatoryOccupied = withoutCourseAppointments(occupied, protectedExtras)
+	}
 	var result scheduleResponse
-	experimentalPreview := input.Preview && s.previewOptimizer != nil
-	if experimentalPreview {
-		result, err = s.previewOptimizer(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
+	if cachedResult != nil {
+		result = *cachedResult
+		if result.UnscheduledCount > 0 {
+			protectedAppointments = protectedRequired
+			occupied = mandatoryOccupied
+		}
 	} else {
-		result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, nil)
-	}
-	if err != nil {
-		writeError(w, 400, err.Error())
-		return
-	}
-	if !experimentalPreview {
-		result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
+		optimizer := s.productionOptimizer
+		if input.Preview && s.previewOptimizer != nil {
+			optimizer = s.previewOptimizer
+		}
+		if optimizer != nil {
+			result, err = optimizer(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences)
+		} else {
+			result, err = createCourseScheduleFastAttempt(ctx, windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, nil)
+		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			if errors.Is(err, errHybridBusy) || errors.Is(err, errHybridUnavailable) {
+				writeError(w, http.StatusServiceUnavailable, err.Error())
+			} else {
+				writeError(w, 400, err.Error())
+			}
 			return
 		}
-	}
-	result.UnscheduledDetails = unscheduledProcedureDetails(plan.Plans, procedureMap, result.Appointments, protectedByProcedure, settingsValue, absences)
-	result.ScheduledCount += protectedCount
-	result.Warnings = warnings
-	result.OptionalRequestedCount = optionalRequested
-	if result.UnscheduledCount == 0 {
-		for _, p := range fullPlans {
-			for id, count := range p.OptionalProcedureCounts {
-				result.OptionalScheduledCount += min(count, protectedOptional[p.PatientNumber][id])
-			}
-		}
-		// Check protected extras against the completed mandatory graph before
-		// adding any new extras. Never silently delete a manual booking.
-		if len(protectedExtras) > 0 {
-			if err := validateFinalCourse(windowStart, fullPlans, procedureMap, settingsValue, occupied, absences, protectedAppointments, result); err != nil {
-				if input.Preview && operation == "replace" && len(selectedAppointmentIDs) > 0 {
-					selectionResult := manualSelectionRequiredResponse(result, snapshotToken, preservedAppointments, removedAppointments,
-						selectableAppointments, selectedAppointmentIDs, optionalRequested, err)
-					writeJSON(w, http.StatusOK, selectionResult)
-					return
-				}
-				writeError(w, http.StatusConflict, "protected optional session does not fit new mandatory schedule: "+err.Error())
+		if optimizer == nil {
+			result, err = finishMandatoryCourseSearch(r.Context(), windowStart, remainingPlans, procedureMap, settingsValue, mandatoryOccupied, absences, result)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			result.OptimizerMode = "fast"
 		}
-	} else {
-		// An incomplete preview contains only mandatory placements; the old
-		// calendar, including its optional bookings, remains untouched.
-		protectedAppointments = protectedRequired
-		occupied = mandatoryOccupied
-	}
-	if result.UnscheduledCount == 0 && result.OptionalScheduledCount < optionalRequested {
-		additional, extraErr := addOptionalCourseSessions(fullPlans, procedureMap, settingsValue, occupied, result.Appointments, protectedMandatorySlots, protectedOptional, absences)
-		if extraErr != nil {
-			writeError(w, http.StatusInternalServerError, "could not calculate optional sessions")
-			return
+		result.UnscheduledDetails = unscheduledProcedureDetails(plan.Plans, procedureMap, result.Appointments, protectedByProcedure, settingsValue, absences)
+		result.ScheduledCount += protectedCount
+		result.Warnings = warnings
+		result.OptionalRequestedCount = optionalRequested
+		if result.UnscheduledCount == 0 {
+			for _, p := range fullPlans {
+				for id, count := range p.OptionalProcedureCounts {
+					result.OptionalScheduledCount += min(count, protectedOptional[p.PatientNumber][id])
+				}
+			}
+			// Check protected extras against the completed mandatory graph before
+			// adding any new extras. Never silently delete a manual booking.
+			if len(protectedExtras) > 0 {
+				if err := validateFinalCourse(windowStart, fullPlans, procedureMap, settingsValue, occupied, absences, protectedAppointments, result); err != nil {
+					if input.Preview && operation == "replace" && len(selectedAppointmentIDs) > 0 {
+						selectionResult := manualSelectionRequiredResponse(result, snapshotToken, preservedAppointments, removedAppointments,
+							selectableAppointments, selectedAppointmentIDs, optionalRequested, err)
+						selectionResult.applyRejection = "protected optional session does not fit new mandatory schedule: " + err.Error()
+						s.writeSchedulePreview(w, snapshotToken, selectionResult)
+						return
+					}
+					writeError(w, http.StatusConflict, "protected optional session does not fit new mandatory schedule: "+err.Error())
+					return
+				}
+			}
+		} else {
+			// An incomplete preview contains only mandatory placements; the old
+			// calendar, including its optional bookings, remains untouched.
+			protectedAppointments = protectedRequired
+			occupied = mandatoryOccupied
 		}
-		result.Appointments = append(result.Appointments, additional...)
-		result.OptionalScheduledCount += len(additional)
+		if result.UnscheduledCount == 0 && result.OptionalScheduledCount < optionalRequested {
+			additional, extraErr := addOptionalCourseSessions(fullPlans, procedureMap, settingsValue, occupied, result.Appointments, protectedMandatorySlots, protectedOptional, absences)
+			if extraErr != nil {
+				writeError(w, http.StatusInternalServerError, "could not calculate optional sessions")
+				return
+			}
+			result.Appointments = append(result.Appointments, additional...)
+			result.OptionalScheduledCount += len(additional)
+		}
 	}
 	courseIDs := make(map[int]string, len(fullPlans))
 	for _, patient := range fullPlans {
@@ -2480,7 +2527,7 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 		return
 	}
 	result.Operation = operation
-	result.SnapshotToken = snapshotToken
+	result.SnapshotToken = input.SnapshotToken
 	result.AddedCount = len(result.Appointments)
 	result.PreservedAppointments = preservedAppointments
 	result.PreservedCount = len(preservedAppointments)
@@ -2489,7 +2536,7 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 	result.SelectableAppointments = selectableAppointments
 	result.PreserveAppointmentIDs = selectedAppointmentIDs
 	if input.Preview {
-		writeJSON(w, 200, result)
+		s.writeSchedulePreview(w, snapshotToken, result)
 		return
 	}
 	if result.UnscheduledCount > 0 {
@@ -2548,6 +2595,7 @@ func (s *server) generateSchedule(w http.ResponseWriter, r *http.Request, operat
 		writeError(w, 409, "schedule changed concurrently; retry generation")
 		return
 	}
+	s.schedulePreviews.forget(input.SnapshotToken)
 	writeJSON(w, 200, result)
 }
 
