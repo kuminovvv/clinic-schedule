@@ -3,6 +3,9 @@ import type {UserErrorMessage} from "./error-message-types"
 
 export const explainConflictError = (context: ApiErrorContext): UserErrorMessage => {
     const {reason, message, method, isCourseSession, isScheduleReport, isAppointment, isProcedure, isPlan, isAbsence} = context
+    if (context.isSchedule && message.includes("schedule changed after preview")) {
+        return {type: "warning", title: "Предпросмотр устарел", description: "Расписание не изменено. Выполните новый расчёт и подтвердите его результат."}
+    }
     if (isCourseSession && message.includes("planDate does not match planId")) {
         return {type: "warning", title: "Выбран другой план лечения", description: "Обновите список курсов и выберите курс, которому принадлежит пациент. Сеанс не добавлен."}
     }
