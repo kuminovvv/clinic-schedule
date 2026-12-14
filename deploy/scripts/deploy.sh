@@ -57,6 +57,7 @@ chmod 600 "$CADDY_USERS_FILE"
 
 backup_dir=""
 docker_config_dir=""
+next_env=""
 changed=false
 had_compose=false
 had_caddy=false
@@ -112,6 +113,29 @@ schedule_drafts_empty_or_absent() {
     fi
   fi
   return 0
+}
+
+# Validate and pull with the staged configuration before replacing the active
+# files. In particular, a disk-full or registry failure must not enter the
+# rollback path (which can intentionally stop incompatible writers).
+prepare_release_configuration() {
+  next_env="$(mktemp "$APP_DIR/.env.next.XXXXXXXX")" || return 1
+  awk -v tag="$RELEASE_TAG" '
+    BEGIN { seen=0 }
+    /^IMAGE_TAG=/ { if (!seen) { print "IMAGE_TAG=" tag; seen=1 }; next }
+    { print }
+    END { if (!seen) print "IMAGE_TAG=" tag }
+  ' "$ENV_FILE" > "$next_env" || return 1
+  chmod --reference="$ENV_FILE" "$next_env" || return 1
+  docker compose --project-directory "$APP_DIR" --env-file "$next_env" -f "$RELEASE_DIR/docker-compose.prod.yml" config --quiet || return 1
+  docker compose --project-directory "$APP_DIR" --env-file "$next_env" -f "$RELEASE_DIR/docker-compose.prod.yml" pull backend frontend || return 1
+
+  changed=true
+  mv -f -- "$next_env" "$ENV_FILE" || return 1
+  next_env=""
+  cp -p -- "$RELEASE_DIR/docker-compose.prod.yml" "$COMPOSE_FILE" || return 1
+  cp -p -- "$RELEASE_DIR/Caddyfile" "$CADDY_FILE" || return 1
+  cp -p -- "$RELEASE_DIR/backup.sh" "$APP_DIR/deploy/backup.sh" || return 1
 }
 
 finish() {
@@ -172,6 +196,9 @@ finish() {
   if [[ -n "$docker_config_dir" ]]; then
     rm -rf -- "$docker_config_dir"
   fi
+  if [[ -n "${next_env:-}" ]]; then
+    rm -f -- "$next_env"
+  fi
   exit "$result"
 }
 trap 'finish $?' EXIT
@@ -216,25 +243,9 @@ if [[ "$had_compose" == true ]] && ! active_workspace_migration_ready; then
   exit 1
 fi
 
-# Keep the existing secret values and file permissions. Do not source .env
-# because passwords and bcrypt strings are not necessarily valid shell syntax.
-next_env="$(mktemp "$APP_DIR/.env.next.XXXXXXXX")"
-awk -v tag="$RELEASE_TAG" '
-  BEGIN { seen=0 }
-  /^IMAGE_TAG=/ { if (!seen) { print "IMAGE_TAG=" tag; seen=1 }; next }
-  { print }
-  END { if (!seen) print "IMAGE_TAG=" tag }
-' "$ENV_FILE" > "$next_env"
-chmod --reference="$ENV_FILE" "$next_env"
-
-changed=true
-mv -f -- "$next_env" "$ENV_FILE"
-cp -p -- "$RELEASE_DIR/docker-compose.prod.yml" "$COMPOSE_FILE"
-cp -p -- "$RELEASE_DIR/Caddyfile" "$CADDY_FILE"
-cp -p -- "$RELEASE_DIR/backup.sh" "$APP_DIR/deploy/backup.sh"
-
-compose config --quiet
-compose pull backend frontend
+# Keep existing secret values and file permissions. Do not source .env.
+# A failed validation/pull leaves the active release unchanged.
+prepare_release_configuration
 
 # Pull before downtime; stop writers together before the backup and migrations.
 # Old and new frontend/backend API contracts must never serve concurrently.

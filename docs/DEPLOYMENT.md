@@ -3,16 +3,18 @@
 The repository is `Kuminovvv/clinic-schedule`. Release tags in the format
 `v1.0.0` trigger GitHub Actions to test the app, build both images in GitHub,
 publish them to GHCR and update the VPS over SSH. **No Next.js/Go build runs
-on the 4 GB VPS.** Routine deployment requires no SSH login by the developer.
+on the VPS.** Routine deployment requires no SSH login by the developer.
 
 ## Infrastructure
 
-- Ubuntu VPS with Docker Engine + Docker Compose v2, 4 vCPU / 4 GiB RAM / 50 GiB SSD.
+- Ubuntu VPS with Docker Engine + Docker Compose v2. Operator measurements on 2026-12-14: 4 vCPU, 1898 MiB RAM, no swap, root filesystem 19 GiB (14 GiB available), 1244 MiB available RAM with v1.4.0 running. These are measured filesystem/OS values, not provider-advertised capacity or a guaranteed future reserve.
 - Public DNS record for a domain (e.g. `clinic.example.com`) pointing to the VPS IPv4 address.
 - Inbound TCP **80, 443** (plus TCP 22 from trusted administration IPs); optional UDP 443 for HTTP/3.
 - `/opt/clinic-schedule/.env` (secrets, mode `0600`, kept outside Git); Docker volumes for PostgreSQL and Caddy certificates.
 - `docker-compose.prod.yml` runs four containers: PostgreSQL 17, Go API, standalone Next.js and Caddy (HTTPS + Basic Auth).
 - Backend and PostgreSQL have **no public ports**. The only externally reachable service is Caddy.
+
+For v1.5, the backend defaults to 3 CPU / 768 MiB RAM with no swap, leaving headroom for PostgreSQL, Next.js, Caddy and the OS. The other services keep their existing production settings. See [HYBRID_V15_VERIFICATION.md](HYBRID_V15_VERIFICATION.md) for the isolated all-service capacity and backup/recovery exercise, and [deployment-workflow.md](deployment-workflow.md) for the release gates. Do not raise existing `.env` resource overrides on this host without a new capacity assessment. Recheck free RAM/disk and inspect service health during the authorized release; do not automatically prune images or delete backups to make space.
 
 > **Security:** Basic Auth protects the entire site, including the API, but
 > every person sharing the credentials has identical rights, including deleting

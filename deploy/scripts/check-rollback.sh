@@ -8,6 +8,7 @@ source <(awk '/^restore_previous_configuration\(\) \{/ { capture=1 } capture { p
 source <(awk '/^active_workspace_migration_ready\(\) \{/ { capture=1 } capture { print } capture && /^}/ { exit }' deploy.sh)
 source <(awk '/^uuid_identity_rollback_safe\(\) \{/ { capture=1 } capture { print } capture && /^}/ { exit }' deploy.sh)
 source <(awk '/^schedule_drafts_empty_or_absent\(\) \{/ { capture=1 } capture { print } capture && /^}/ { exit }' deploy.sh)
+source <(awk '/^prepare_release_configuration\(\) \{/ { capture=1 } capture { print } capture && /^}/ { exit }' deploy.sh)
 source <(awk '/^finish\(\) \{/ { capture=1 } capture && /^trap / { exit } capture { print }' deploy.sh)
 declare -F finish >/dev/null
 root="$(mktemp -d)"
@@ -121,3 +122,73 @@ check_workspace_preflight selected safe
 check_workspace_preflight multiple blocked
 check_workspace_preflight multiple_active blocked
 check_workspace_preflight query_failed blocked
+
+# A registry/disk/config failure during staging must leave the running release
+# untouched, including UUID-era installations where downgrade is prohibited.
+check_staged_release() {
+  local mode="$1" result=0 dir="$root/staged-$1"
+  mkdir -p "$dir/release" "$dir/deploy" "$dir/backup"
+  printf 'IMAGE_TAG=v1.4.0\nBASIC_AUTH_HASH=example\n' > "$dir/.env"
+  printf 'old compose\n' > "$dir/docker-compose.prod.yml"
+  printf 'old caddy\n' > "$dir/deploy/Caddyfile"
+  printf 'old backup\n' > "$dir/deploy/backup.sh"
+  printf 'new compose\n' > "$dir/release/docker-compose.prod.yml"
+  printf 'new caddy\n' > "$dir/release/Caddyfile"
+  printf 'new backup\n' > "$dir/release/backup.sh"
+  (
+    APP_DIR="$dir"
+    RELEASE_DIR="$dir/release"
+    ENV_FILE="$dir/.env"
+    COMPOSE_FILE="$dir/docker-compose.prod.yml"
+    CADDY_FILE="$dir/deploy/Caddyfile"
+    RELEASE_TAG=v1.5.0
+    backup_dir="$dir/backup"
+    docker_config_dir=""
+    next_env=""
+    changed=false
+    had_compose=true
+    had_caddy=true
+    had_backup_script=true
+    docker() {
+      [[ "$1" == compose && "$2" == --project-directory && "$3" == "$APP_DIR" && "$4" == --env-file && "$5" == "$next_env" && "$6" == -f && "$7" == "$RELEASE_DIR/docker-compose.prod.yml" ]] || return 1
+      grep -qx 'IMAGE_TAG=v1.5.0' "$next_env" || return 1
+      grep -qx 'IMAGE_TAG=v1.4.0' "$ENV_FILE" || return 1
+      case "$8" in
+        config) echo config >> "$dir/actions"; [[ "$mode" != config_failed ]] ;;
+        pull) echo pull >> "$dir/actions"; [[ "$mode" != pull_failed ]] ;;
+        *) return 1 ;;
+      esac
+    }
+    compose() { echo "$*" >> "$dir/unexpected-live-action"; return 1; }
+    prepare_release_configuration || finish 1
+    [[ "$changed" == true ]]
+    finish 0
+  ) || result=$?
+  [[ ! -e "$dir/unexpected-live-action" ]]
+  [[ ! -d "$dir/backup" ]]
+  [[ -z "$(find "$dir" -maxdepth 1 -name '.env.next.*' -print)" ]]
+  if [[ "$mode" == success ]]; then
+    [[ "$result" == 0 ]]
+    grep -qx 'IMAGE_TAG=v1.5.0' "$dir/.env"
+    grep -qx 'BASIC_AUTH_HASH=example' "$dir/.env"
+    [[ "$(cat "$dir/docker-compose.prod.yml")" == 'new compose' ]]
+    [[ "$(cat "$dir/deploy/Caddyfile")" == 'new caddy' ]]
+    [[ "$(cat "$dir/deploy/backup.sh")" == 'new backup' ]]
+  else
+    [[ "$result" == 1 ]]
+    grep -qx 'IMAGE_TAG=v1.4.0' "$dir/.env"
+    [[ "$(cat "$dir/docker-compose.prod.yml")" == 'old compose' ]]
+    [[ "$(cat "$dir/deploy/Caddyfile")" == 'old caddy' ]]
+    [[ "$(cat "$dir/deploy/backup.sh")" == 'old backup' ]]
+  fi
+  if [[ "$mode" == config_failed ]]; then
+    [[ "$(cat "$dir/actions")" == config ]]
+  else
+    [[ "$(cat "$dir/actions")" == $'config\npull' ]]
+  fi
+  echo "PASS: staged release $mode"
+}
+
+check_staged_release config_failed
+check_staged_release pull_failed
+check_staged_release success

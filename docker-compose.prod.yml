@@ -31,9 +31,10 @@ services:
       TZ: Asia/Omsk
       CLINIC_SCHEDULE_OPTIMIZER: ${CLINIC_SCHEDULE_OPTIMIZER:-adaptive-cp-sat}
     init: true
-    cpus: ${CLINIC_BACKEND_CPUS:-4.0}
-    mem_limit: ${CLINIC_BACKEND_MEMORY:-1024m}
-    memswap_limit: ${CLINIC_BACKEND_MEMORY:-1024m}
+    # Measured 1898 MiB / 4 vCPU host: reserve headroom for DB, UI and proxy.
+    cpus: ${CLINIC_BACKEND_CPUS:-3.0}
+    mem_limit: ${CLINIC_BACKEND_MEMORY:-768m}
+    memswap_limit: ${CLINIC_BACKEND_MEMORY:-768m}
     depends_on:
       db:
         condition: service_healthy
