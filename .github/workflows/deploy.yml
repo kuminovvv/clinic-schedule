@@ -75,6 +75,17 @@ jobs:
       - name: Run backend tests
         working-directory: backend
         run: go test -count=1 ./...
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned hybrid runtime
+        run: python -m pip install -r backend/optimizer/requirements.txt
+      - name: Test real hybrid through writable scheduling API
+        working-directory: backend
+        run: go test ./cmd/api -run '^TestProductionHybridLiveHTTP$' -v -count=1
+        env:
+          CLINIC_TEST_PRODUCTION_HYBRID: '1'
+          CLINIC_OPTIMIZER_PYTHON: python
       - name: Verify frozen CP-SAT reference certificates
         working-directory: backend
         run: go test ./cmd/api -run '^TestCPVerifyReferences$' -count=1
@@ -149,6 +160,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
+      - name: Build production hybrid image for isolated HTTP smoke
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          tags: clinic-schedule-backend:hybrid-release-test
+          load: true
+          push: false
+      - name: Check production hybrid runtime
+        run: bash deploy/scripts/check-hybrid-runtime.sh clinic-schedule-backend:hybrid-release-test
+      - name: Confirm full hybrid schedule through packaged API
+        run: bash deploy/scripts/check-hybrid-packaged-api.sh clinic-schedule-backend:hybrid-release-test
       - name: Build isolated CP-SAT preview image
         uses: docker/build-push-action@v6
         with:

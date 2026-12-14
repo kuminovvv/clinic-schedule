@@ -1,2 +1,2 @@
-# Locally tested with Python 3.11; not installed in production Docker images.
+# Shared pinned Python 3.11 runtime for production hybrid and isolated preview.
 ortools==9.15.6755

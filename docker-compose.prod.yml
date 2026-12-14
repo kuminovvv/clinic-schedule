@@ -29,11 +29,17 @@ services:
       LISTEN_ADDR: 0.0.0.0:8080
       CLINIC_TIMEZONE: Asia/Omsk
       TZ: Asia/Omsk
+      CLINIC_SCHEDULE_OPTIMIZER: ${CLINIC_SCHEDULE_OPTIMIZER:-adaptive-cp-sat}
+    init: true
+    # Measured 1898 MiB / 4 vCPU host: reserve headroom for DB, UI and proxy.
+    cpus: ${CLINIC_BACKEND_CPUS:-3.0}
+    mem_limit: ${CLINIC_BACKEND_MEMORY:-768m}
+    memswap_limit: ${CLINIC_BACKEND_MEMORY:-768m}
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).close()"]
       interval: 15s
       timeout: 5s
       start_period: 20s

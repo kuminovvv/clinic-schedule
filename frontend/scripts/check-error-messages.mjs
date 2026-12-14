@@ -38,6 +38,9 @@ const cases = [
   [{status:422, reason:"patient 54 has additional sessions for procedures removed from the course; keep those procedures or cancel the additional sessions first",path:"/v1/day-plans/active",method:"PUT"}, "Процедура используется дополнительным сеансом"],
   [{status:400, reason:"unexpected validation",path:"/v1/schedules/generate",method:"POST"}, "Не удалось проверить расписание"],
   [{status:422, reason:"optional session outside mandatory gap: patient 3, procedure at 2026-12-14 11:30",path:"/v1/course-sessions",method:"POST"}, "Дополнительная процедура вне свободного промежутка"],
+  [{status:503, reason:"hybrid schedule optimizer is busy",path:"/v1/schedules/generate",method:"POST"}, "Расчёт уже выполняется"],
+  [{status:503, reason:"hybrid schedule optimizer is unavailable",path:"/v1/schedules/supplement",method:"POST"}, "Оптимизатор временно недоступен"],
+  [{status:409, reason:"schedule changed after preview; review a fresh preview before applying",path:"/v1/schedules/generate",method:"POST"}, "Предпросмотр устарел"],
 ]
 
 for (const [request, title] of cases) {

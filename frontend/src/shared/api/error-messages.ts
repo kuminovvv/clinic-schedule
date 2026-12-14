@@ -36,6 +36,12 @@ export const explainApiError = (failure: ApiFailure): UserErrorMessage => {
     if (status === 429) {
         return {type: "warning", title: "Слишком много действий подряд", description: "Подождите немного и попробуйте снова."}
     }
+    if (isSchedule && status === 503 && message.includes("hybrid schedule optimizer is busy")) {
+        return {type: "warning", title: "Расчёт уже выполняется", description: "Дождитесь завершения текущего расчёта и повторите предпросмотр. Расписание не изменено."}
+    }
+    if (isSchedule && status === 503 && message.includes("hybrid schedule optimizer is unavailable")) {
+        return {type: "error", title: "Оптимизатор временно недоступен", description: "Расписание не изменено. Повторите расчёт или обратитесь к ответственному сотруднику."}
+    }
     if (status >= 500) {
         return {type: "error", title: "Программа временно недоступна", description: "Изменение не удалось сохранить. Подождите немного и повторите попытку."}
     }
